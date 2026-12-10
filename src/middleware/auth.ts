@@ -1,7 +1,11 @@
 import type { Request, Response, NextFunction } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
-import { getOrCreateUser } from '../db/users.ts';
+import { getOrCreateUser, getUserById } from '../db/users.ts';
+import {
+  isLocalSessionToken,
+  verifyLocalSessionToken,
+} from '../lib/local-auth.ts';
 
 export interface AuthUserRecord {
   id: number;
@@ -10,6 +14,7 @@ export interface AuthUserRecord {
   email: string;
   displayName: string | null;
   role: string;
+  hasPassword?: boolean;
   isOwner: boolean;
   isBanned: boolean;
   bannedUntil: Date | null;
@@ -44,9 +49,41 @@ export const requireAuth = async (
   }
 
   const token = authHeader.split('Bearer ')[1];
+
+  if (isLocalSessionToken(token)) {
+    let payload;
+    try {
+      payload = verifyLocalSessionToken(token);
+    } catch {
+      return res.status(401).json({ error: 'انتهت صلاحية الجلسة. يرجى تسجيل الدخول مجدداً.' });
+    }
+
+    try {
+      const dbUser = await getUserById(payload.userId);
+      if (!dbUser) {
+        return res.status(401).json({ error: 'الحساب غير موجود أو تم حذفه.' });
+      }
+      req.dbUser = dbUser;
+      return next();
+    } catch (error) {
+      console.error('Database error while fetching local session user:', error);
+      return res.status(500).json({
+        error:
+          'تعذر الاتصال بقاعدة البيانات. تأكد من إعدادات Supabase في متغيرات البيئة.',
+      });
+    }
+  }
+
+  let decodedToken: DecodedIdToken;
   try {
-    const decodedToken = await adminAuth.verifyIdToken(token);
+    decodedToken = await adminAuth.verifyIdToken(token);
     req.firebaseUser = decodedToken;
+  } catch (error) {
+    console.error('Error verifying Firebase ID token:', error);
+    return res.status(401).json({ error: 'انتهت صلاحية الجلسة أو الرمز غير صالح.' });
+  }
+
+  try {
     const dbUser = await getOrCreateUser(
       decodedToken.uid,
       decodedToken.email || '',
@@ -55,8 +92,11 @@ export const requireAuth = async (
     req.dbUser = dbUser;
     next();
   } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
-    return res.status(401).json({ error: 'انتهت صلاحية الجلسة أو الرمز غير صالح.' });
+    console.error('Database error while syncing user profile:', error);
+    return res.status(500).json({
+      error:
+        'تعذر حفظ بيانات الحساب في قاعدة البيانات. تأكد من إعدادات Supabase في متغيرات البيئة (SQL_HOST / SQL_USER / SQL_PASSWORD / SQL_SSL).',
+    });
   }
 };
 
@@ -72,14 +112,22 @@ export const optionalAuth = async (
 
   const token = authHeader.split('Bearer ')[1];
   try {
-    const decodedToken = await adminAuth.verifyIdToken(token);
-    req.firebaseUser = decodedToken;
-    const dbUser = await getOrCreateUser(
-      decodedToken.uid,
-      decodedToken.email || '',
-      decodedToken.name || undefined
-    );
-    req.dbUser = dbUser;
+    if (isLocalSessionToken(token)) {
+      const payload = verifyLocalSessionToken(token);
+      const dbUser = await getUserById(payload.userId);
+      if (dbUser) {
+        req.dbUser = dbUser;
+      }
+    } else {
+      const decodedToken = await adminAuth.verifyIdToken(token);
+      req.firebaseUser = decodedToken;
+      const dbUser = await getOrCreateUser(
+        decodedToken.uid,
+        decodedToken.email || '',
+        decodedToken.name || undefined
+      );
+      req.dbUser = dbUser;
+    }
   } catch {
     // Proceed as guest if optional token is invalid/expired
   }

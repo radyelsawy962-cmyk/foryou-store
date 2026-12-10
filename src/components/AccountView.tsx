@@ -3,8 +3,8 @@ import {
   Ban,
   Check,
   Copy,
+  KeyRound,
   Loader2,
-  LogIn,
   LogOut,
   MailCheck,
   Plus,
@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { AuthFormPanel } from './AuthFormPanel';
 import { OrderRecord } from '../types/store';
 import {
   ORDER_STATUS_META,
@@ -35,8 +36,7 @@ export function AccountView({
     firebaseUser,
     profile,
     loading,
-    authError,
-    signInWithGoogle,
+    updatePassword,
     signOut,
     getToken,
     refreshProfile,
@@ -47,6 +47,10 @@ export function AccountView({
   const [respondingId, setRespondingId] = useState<number | null>(null);
   const [inviteFeedback, setInviteFeedback] = useState<string | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
+  const [currentPw, setCurrentPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwFeedback, setPwFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     const fetchMyOrders = async () => {
@@ -123,29 +127,9 @@ export function AccountView({
 
   if (!firebaseUser) {
     return (
-      <main className="w-full min-w-0 max-w-lg mx-auto px-4 sm:px-6 py-16">
-        <div className="shimmer-surface rounded-2xl bg-[#12121F]/90 border border-purple-400/20 p-8 text-center space-y-5">
-          <h1 className="font-display text-2xl font-bold text-white">
-            تسجيل الدخول إلى حسابك
-          </h1>
-          <p className="text-sm text-slate-300 leading-relaxed">
-            سجّل الدخول بحساب Google للحصول على معرفك الخاص (ID) في المنصة وحفظ سجل طلباتك.
-          </p>
-          {authError && (
-            <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/25 rounded-lg p-3">
-              {authError}
-            </p>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              void signInWithGoogle();
-            }}
-            className="shimmer-btn w-full h-12 rounded-xl bg-gradient-to-l from-[#7C3AED] to-[#9333EA] text-white font-semibold text-sm transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <LogIn className="w-4 h-4" />
-            <span>المتابعة عبر Google</span>
-          </button>
+      <main className="w-full min-w-0 max-w-lg mx-auto px-4 sm:px-6 py-12 pb-24 md:pb-14">
+        <div className="shimmer-surface rounded-2xl bg-[#12121F]/90 border border-purple-400/20 p-6 sm:p-8">
+          <AuthFormPanel />
         </div>
       </main>
     );
@@ -399,6 +383,91 @@ export function AccountView({
             </div>
           )}
         </div>
+      </section>
+      {/* Account Password Card (allows Google users to set a password for any browser) */}
+      <section className="shimmer-surface rounded-2xl bg-[#12121F]/90 border border-purple-400/20 p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <KeyRound className="w-4 h-4 text-[#FACC15]" />
+          <h2 className="font-display text-base sm:text-lg font-bold text-white">
+            {profile?.hasPassword
+              ? 'تغيير كلمة مرور الحساب'
+              : 'تعيين كلمة مرور للدخول من أي متصفح'}
+          </h2>
+        </div>
+        <p className="text-xs text-slate-400 leading-relaxed">
+          {profile?.hasPassword
+            ? 'يمكنك تحديث كلمة المرور الخاصة بتسجيل الدخول عبر البريد الإلكتروني.'
+            : 'أضف كلمة مرور لحسابك لتتمكن من الدخول بالبريد الإلكتروني من أي متصفح (حتى من داخل Messenger أو بدون نوافذ Google).'}
+        </p>
+
+        {pwFeedback && (
+          <div
+            className={`rounded-xl px-3 py-2 text-xs border ${
+              pwFeedback.ok
+                ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200'
+                : 'bg-rose-500/15 border-rose-500/35 text-rose-200'
+            }`}
+          >
+            {pwFeedback.text}
+          </div>
+        )}
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setPwFeedback(null);
+            setPwBusy(true);
+            const result = await updatePassword({
+              currentPassword: profile?.hasPassword ? currentPw : undefined,
+              newPassword: newPw,
+            });
+            setPwBusy(false);
+            if (!result.ok) {
+              setPwFeedback({ ok: false, text: result.error || 'تعذر حفظ كلمة المرور.' });
+              return;
+            }
+            setCurrentPw('');
+            setNewPw('');
+            setPwFeedback({ ok: true, text: 'تم حفظ كلمة المرور بنجاح.' });
+          }}
+          className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end"
+        >
+          {profile?.hasPassword && (
+            <div className="space-y-1">
+              <label className="block text-[11px] text-slate-300">كلمة المرور الحالية</label>
+              <input
+                type="password"
+                required
+                dir="ltr"
+                value={currentPw}
+                onChange={(e) => setCurrentPw(e.target.value)}
+                placeholder="••••••••"
+                className="w-full h-10 px-3 rounded-xl bg-[#080912] border border-white/15 text-white text-xs text-right"
+              />
+            </div>
+          )}
+          <div className="space-y-1">
+            <label className="block text-[11px] text-slate-300">كلمة المرور الجديدة (6+ أحرف)</label>
+            <input
+              type="password"
+              required
+              minLength={6}
+              dir="ltr"
+              value={newPw}
+              onChange={(e) => setNewPw(e.target.value)}
+              placeholder="••••••••"
+              className="w-full h-10 px-3 rounded-xl bg-[#080912] border border-white/15 text-white text-xs text-right"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={pwBusy}
+            className="h-10 px-4 rounded-xl bg-gradient-to-l from-[#7C3AED] to-[#9333EA] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            {pwBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
+            <span>{profile?.hasPassword ? 'تحديث كلمة المرور' : 'حفظ كلمة المرور'}</span>
+          </button>
+        </form>
       </section>
     </main>
   );

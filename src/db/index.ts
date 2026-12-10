@@ -8,15 +8,27 @@ declare global {
 
 export const createPool = () => {
   if (!global._postgresPool) {
-    const port = process.env.SQL_PORT ? Number(process.env.SQL_PORT) : 5432;
-    const useSsl = process.env.SQL_SSL === 'true';
+    const host = process.env.SQL_HOST?.trim();
+    const user = process.env.SQL_USER?.trim();
+    const password = process.env.SQL_PASSWORD;
+    const database = process.env.SQL_DB_NAME?.trim();
+    const port = process.env.SQL_PORT ? Number(process.env.SQL_PORT.trim()) : 5432;
+    const isCloudHost = Boolean(
+      host &&
+        (host.includes('.supabase.') ||
+          host.includes('.neon.tech') ||
+          host.includes('.render.com'))
+    );
+    const useSsl =
+      process.env.SQL_SSL === 'true' ||
+      (process.env.SQL_SSL !== 'false' && isCloudHost);
 
     global._postgresPool = new Pool({
-      host: process.env.SQL_HOST,
+      host,
       port: Number.isFinite(port) && port > 0 ? port : 5432,
-      user: process.env.SQL_USER,
-      password: process.env.SQL_PASSWORD,
-      database: process.env.SQL_DB_NAME,
+      user,
+      password,
+      database,
       ssl: useSsl ? { rejectUnauthorized: false } : false,
       max: 10,
       idleTimeoutMillis: 5000,

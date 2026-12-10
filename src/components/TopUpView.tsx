@@ -40,7 +40,7 @@ export function TopUpView({
   onTrackOrder,
   onNavigateWallet,
 }: TopUpViewProps) {
-  const { firebaseUser, profile, getToken, refreshProfile, signInWithGoogle } = useAuth();
+  const { firebaseUser, profile, getToken, refreshProfile, openAuthModal } = useAuth();
   const [targetUserId, setTargetUserId] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [showIdHelp, setShowIdHelp] = useState(false);
@@ -507,7 +507,7 @@ export function TopUpView({
                       <button
                         type="button"
                         onClick={() => {
-                          void signInWithGoogle();
+                          openAuthModal();
                         }}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-l from-[#7C3AED] to-[#9333EA] text-white text-xs font-bold cursor-pointer shrink-0"
                       >

@@ -37,7 +37,7 @@ export function Header({
   onNavigate,
   onQuickSearchClick,
 }: HeaderProps) {
-  const { firebaseUser, profile, signInWithGoogle, getToken } = useAuth();
+  const { firebaseUser, profile, openAuthModal, getToken } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifTab, setNotifTab] = useState<'inbox' | 'complaint'>('inbox');
@@ -434,7 +434,7 @@ export function Header({
               <button
                 type="button"
                 onClick={() => {
-                  void signInWithGoogle();
+                  openAuthModal();
                 }}
                 className="shimmer-btn inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 h-7 min-[390px]:h-8 sm:h-10 rounded-xl bg-gradient-to-l from-[#FACC15] to-[#EAB308] text-[#0B0B14] text-[11px] sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
@@ -562,7 +562,7 @@ export function Header({
                           type="button"
                           onClick={() => {
                             setNotifOpen(false);
-                            void signInWithGoogle();
+                            openAuthModal();
                           }}
                           className="shimmer-btn px-4 py-2 rounded-xl bg-gradient-to-l from-[#FACC15] to-[#EAB308] text-[#07070D] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                         >

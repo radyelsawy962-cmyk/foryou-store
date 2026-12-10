@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Ban, Check, Lock, LogIn, MailCheck, RefreshCw, Shield, Wrench, X } from 'lucide-react';
+import { AlertCircle, Ban, Check, Copy, Lock, LogIn, MailCheck, RefreshCw, Shield, Wrench, X } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { StoreThemeProvider } from './context/StoreThemeContext';
 import {
@@ -19,6 +19,7 @@ import { AppsView } from './components/AppsView';
 import { TopUpView } from './components/TopUpView';
 import { TrackOrderView } from './components/TrackOrderView';
 import { AccountView } from './components/AccountView';
+import { AuthModal } from './components/AuthFormPanel';
 import { AdminDashboardView, AdminTab } from './components/AdminDashboardView';
 import { FaqView } from './components/FaqView';
 import { ContactView } from './components/ContactView';
@@ -34,6 +35,7 @@ const VALID_ADMIN_TABS: AdminTab[] = [
   'orders',
   'deposits',
   'catalog',
+  'supplier',
   'appearance',
   'music',
   'customers',
@@ -48,8 +50,109 @@ function parseAdminTabParam(value: string | null): AdminTab {
   return 'orders';
 }
 
+function AuthErrorBanner({
+  authError,
+  unauthorizedDomain,
+  isInAppBrowser,
+  onClose,
+}: {
+  authError: string;
+  unauthorizedDomain: string | null;
+  isInAppBrowser: boolean;
+  onClose: () => void;
+}) {
+  const [copiedDomain, setCopiedDomain] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const handleCopyDomain = () => {
+    if (!unauthorizedDomain) return;
+    void navigator.clipboard.writeText(unauthorizedDomain);
+    setCopiedDomain(true);
+    setTimeout(() => setCopiedDomain(false), 2000);
+  };
+
+  const handleCopyStoreUrl = () => {
+    if (typeof window === 'undefined') return;
+    void navigator.clipboard.writeText(window.location.origin);
+    setCopiedUrl(true);
+    setTimeout(() => setCopiedUrl(false), 2000);
+  };
+
+  return (
+    <div role="alert" className="max-w-5xl mx-auto w-full px-4 sm:px-6 pt-3">
+      <div className="rounded-2xl bg-rose-950/90 border border-rose-500/45 px-4 py-3.5 shadow-lg space-y-2 text-xs sm:text-sm text-rose-100">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <p className="leading-relaxed font-medium">{authError}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="إغلاق التنبيه"
+            className="p-1 rounded-lg hover:bg-white/10 text-rose-200 hover:text-white shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {isInAppBrowser && (
+          <div className="rounded-xl bg-black/35 border border-amber-400/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <p className="text-amber-200">
+              افتح الرابط في متصفح <span className="font-bold text-white">Google Chrome</span> لإتمام تسجيل الدخول بأمان.
+            </p>
+            <button
+              type="button"
+              onClick={handleCopyStoreUrl}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FACC15] text-[#07070D] font-bold text-xs cursor-pointer shrink-0"
+            >
+              {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedUrl ? 'تم نسخ الرابط' : 'نسخ رابط المتجر'}</span>
+            </button>
+          </div>
+        )}
+
+        {unauthorizedDomain && (
+          <div className="rounded-xl bg-black/35 border border-rose-400/25 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="space-y-0.5">
+              <p className="text-rose-200/90">
+                في <span className="font-bold text-white">Firebase Console</span> افتح:{' '}
+                <span dir="ltr" className="font-mono text-amber-300">
+                  Authentication → Settings → Authorized domains
+                </span>
+                {' '}وأضف:
+              </p>
+              <p dir="ltr" className="font-mono font-bold text-[#FACC15]">
+                {unauthorizedDomain}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyDomain}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FACC15] text-[#07070D] font-bold text-xs cursor-pointer shrink-0"
+            >
+              {copiedDomain ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedDomain ? 'تم النسخ' : 'نسخ النطاق'}</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function StorefrontShell() {
-  const { firebaseUser, profile, signInWithGoogle, getToken, refreshProfile } = useAuth();
+  const {
+    firebaseUser,
+    profile,
+    authError,
+    unauthorizedDomain,
+    isInAppBrowser,
+    clearAuthError,
+    openAuthModal,
+    getToken,
+    refreshProfile,
+  } = useAuth();
   const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
   const [trackOrderSeed, setTrackOrderSeed] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -459,7 +562,7 @@ function StorefrontShell() {
                     <button
                       type="button"
                       onClick={() => {
-                        void signInWithGoogle();
+                        openAuthModal();
                       }}
                       className="inline-flex items-center gap-1.5 text-slate-300 hover:text-[#FACC15] transition-colors cursor-pointer"
                     >
@@ -468,6 +571,15 @@ function StorefrontShell() {
                     </button>
                   )}
                 </div>
+
+                {authError && (
+                  <AuthErrorBanner
+                    authError={authError}
+                    unauthorizedDomain={unauthorizedDomain}
+                    isInAppBrowser={isInAppBrowser}
+                    onClose={clearAuthError}
+                  />
+                )}
               </div>
             </main>
           ) : (
@@ -477,6 +589,15 @@ function StorefrontShell() {
                 onNavigate={(p) => navigate(p)}
                 onQuickSearchClick={handleQuickSearch}
               />
+
+              {authError && (
+                <AuthErrorBanner
+                  authError={authError}
+                  unauthorizedDomain={unauthorizedDomain}
+                  isInAppBrowser={isInAppBrowser}
+                  onClose={clearAuthError}
+                />
+              )}
 
               {settings?.maintenanceMode && isActiveAdmin && (
                 <div className="max-w-6xl mx-auto w-full px-3.5 sm:px-6 pt-3">
@@ -590,6 +711,7 @@ export default function App() {
   return (
     <AuthProvider>
       <StorefrontShell />
+      <AuthModal />
     </AuthProvider>
   );
 }

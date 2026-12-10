@@ -1,7 +1,13 @@
 import crypto from 'node:crypto';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { adminInvitations, users } from './schema.ts';
+import { ensureSeeded } from './seed.ts';
+import {
+  hashPassword,
+  verifyOwnerSetupSecret,
+  verifyPassword,
+} from '../lib/local-auth.ts';
 
 export const INITIAL_ADMIN_EMAIL = (
   process.env.ADMIN_EMAIL || 'radyelsawy962@gmail.com'
@@ -9,6 +15,26 @@ export const INITIAL_ADMIN_EMAIL = (
 
 export function isOwnerEmail(email: string | null | undefined): boolean {
   return (email || '').toLowerCase() === INITIAL_ADMIN_EMAIL;
+}
+
+export class AuthActionError extends Error {
+  statusCode: number;
+  requiresOwnerCode?: boolean;
+
+  constructor(message: string, statusCode = 400, requiresOwnerCode = false) {
+    super(message);
+    this.statusCode = statusCode;
+    this.requiresOwnerCode = requiresOwnerCode;
+  }
+}
+
+function toSafeUser(row: typeof users.$inferSelect) {
+  const { passwordHash, ...rest } = row;
+  return {
+    ...rest,
+    hasPassword: Boolean(passwordHash),
+    isOwner: isOwnerEmail(row.email),
+  };
 }
 
 export function normalizePlatformCodeInput(raw: string): string {
@@ -35,59 +61,85 @@ async function generateUniquePlatformCode(): Promise<string> {
   return `FY-${crypto.randomInt(1000000, 9999999)}`;
 }
 
+async function refreshExistingUserOnSignIn(
+  current: typeof users.$inferSelect,
+  email: string,
+  displayName?: string,
+  overrideUid?: string
+) {
+  const normalizedEmail = email.toLowerCase();
+  const isInitialAdmin = isOwnerEmail(normalizedEmail);
+  const nextRole = isInitialAdmin ? 'admin' : current.role;
+  const needsCode = !current.platformCode;
+  const platformCode = needsCode
+    ? await generateUniquePlatformCode()
+    : current.platformCode;
+
+  const banExpired =
+    current.isBanned &&
+    current.bannedUntil !== null &&
+    new Date(current.bannedUntil) <= new Date();
+
+  const shouldClearBan = isInitialAdmin || banExpired;
+
+  const [updated] = await db
+    .update(users)
+    .set({
+      ...(overrideUid ? { uid: overrideUid } : {}),
+      email: normalizedEmail,
+      displayName: displayName ?? current.displayName,
+      role: nextRole,
+      platformCode,
+      ...(shouldClearBan && current.isBanned
+        ? {
+            isBanned: false,
+            bannedUntil: null,
+            banReason: null,
+            bannedByUserId: null,
+          }
+        : {}),
+    })
+    .where(eq(users.id, current.id))
+    .returning();
+
+  return toSafeUser(updated);
+}
+
 export async function getOrCreateUser(
   uid: string,
   email: string,
   displayName?: string
 ) {
   try {
-    const normalizedEmail = email.toLowerCase();
+    await ensureSeeded();
+    const normalizedEmail = email.trim().toLowerCase();
     const isInitialAdmin = isOwnerEmail(normalizedEmail);
 
-    const existing = await db
+    const existingByUid = await db
       .select()
       .from(users)
       .where(eq(users.uid, uid))
       .limit(1);
 
-    if (existing.length > 0) {
-      const current = existing[0];
-      const nextRole = isInitialAdmin ? 'admin' : current.role;
-      const needsCode = !current.platformCode;
-      const platformCode = needsCode
-        ? await generateUniquePlatformCode()
-        : current.platformCode;
+    if (existingByUid.length > 0) {
+      return refreshExistingUserOnSignIn(existingByUid[0], normalizedEmail, displayName);
+    }
 
-      const banExpired =
-        current.isBanned &&
-        current.bannedUntil !== null &&
-        new Date(current.bannedUntil) <= new Date();
+    if (normalizedEmail) {
+      const existingByEmail = await db
+        .select()
+        .from(users)
+        .where(sql`lower(${users.email}) = ${normalizedEmail}`)
+        .limit(1);
 
-      const shouldClearBan = isInitialAdmin || banExpired;
-
-      const [updated] = await db
-        .update(users)
-        .set({
-          email: normalizedEmail,
-          displayName: displayName ?? current.displayName,
-          role: nextRole,
-          platformCode,
-          ...(shouldClearBan && current.isBanned
-            ? {
-                isBanned: false,
-                bannedUntil: null,
-                banReason: null,
-                bannedByUserId: null,
-              }
-            : {}),
-        })
-        .where(eq(users.uid, uid))
-        .returning();
-
-      return {
-        ...updated,
-        isOwner: isInitialAdmin,
-      };
+      if (existingByEmail.length > 0) {
+        return refreshExistingUserOnSignIn(
+          existingByEmail[0],
+          normalizedEmail,
+          displayName,
+          uid
+        );
+      }
     }
 
     const platformCode = await generateUniquePlatformCode();
@@ -118,16 +170,10 @@ export async function getOrCreateUser(
         .set({ platformCode: fallbackCode })
         .where(eq(users.id, created.id))
         .returning();
-      return {
-        ...patched,
-        isOwner: isInitialAdmin,
-      };
+      return toSafeUser(patched);
     }
 
-    return {
-      ...created,
-      isOwner: isInitialAdmin,
-    };
+    return toSafeUser(created);
   } catch (error) {
     console.error('Failed to sync user profile:', error);
     throw new Error('تعذر مزامنة بيانات المستخدم.', { cause: error });
@@ -136,21 +182,239 @@ export async function getOrCreateUser(
 
 export async function getUserByUid(uid: string) {
   try {
+    await ensureSeeded();
     const rows = await db
       .select()
       .from(users)
       .where(eq(users.uid, uid))
       .limit(1);
     const user = rows[0] ?? null;
-    if (!user) return null;
-    return {
-      ...user,
-      isOwner: isOwnerEmail(user.email),
-    };
+    return user ? toSafeUser(user) : null;
   } catch (error) {
     console.error('Failed to query user by uid:', error);
     throw new Error('تعذر جلب بيانات المستخدم.', { cause: error });
   }
+}
+
+export async function getUserById(userId: number) {
+  try {
+    await ensureSeeded();
+    const rows = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    const user = rows[0] ?? null;
+    if (!user) return null;
+
+    const banExpired =
+      user.isBanned &&
+      user.bannedUntil !== null &&
+      new Date(user.bannedUntil) <= new Date();
+    const isInitialAdmin = isOwnerEmail(user.email);
+
+    if ((isInitialAdmin || banExpired) && user.isBanned) {
+      const [cleared] = await db
+        .update(users)
+        .set({
+          isBanned: false,
+          bannedUntil: null,
+          banReason: null,
+          bannedByUserId: null,
+        })
+        .where(eq(users.id, user.id))
+        .returning();
+      return toSafeUser(cleared);
+    }
+
+    return toSafeUser(user);
+  } catch (error) {
+    console.error('Failed to query user by id:', error);
+    throw new Error('تعذر جلب بيانات المستخدم.', { cause: error });
+  }
+}
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export async function registerLocalUser(input: {
+  email: string;
+  password: string;
+  displayName?: string;
+  ownerSetupCode?: string;
+}) {
+  await ensureSeeded();
+
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const displayName = input.displayName?.trim() || normalizedEmail.split('@')[0];
+  const password = input.password;
+
+  if (!EMAIL_REGEX.test(normalizedEmail)) {
+    throw new AuthActionError('يرجى إدخال بريد إلكتروني صحيح.', 400);
+  }
+  if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
+    throw new AuthActionError('كلمة المرور يجب أن تكون 6 أحرف على الأقل.', 400);
+  }
+
+  const isInitialAdmin = isOwnerEmail(normalizedEmail);
+  const existingRows = await db
+    .select()
+    .from(users)
+    .where(sql`lower(${users.email}) = ${normalizedEmail}`)
+    .limit(1);
+  const existing = existingRows[0];
+
+  if (existing && existing.passwordHash) {
+    throw new AuthActionError('هذا البريد مسجل بالفعل. قم بتسجيل الدخول.', 409);
+  }
+
+  if (isInitialAdmin) {
+    const setupCode = (input.ownerSetupCode || '').trim();
+    if (!setupCode || !verifyOwnerSetupSecret(setupCode)) {
+      throw new AuthActionError(
+        'لتفعيل حساب المالك لأول مرة عبر البريد وكلمة المرور، أدخل كلمة مرور قاعدة البيانات (SQL_PASSWORD أو ADMIN_PASSWORD) في خانة رمز تفعيل المالك.',
+        403,
+        true
+      );
+    }
+
+    const passwordHash = hashPassword(password);
+    if (existing) {
+      const [updated] = await db
+        .update(users)
+        .set({
+          passwordHash,
+          displayName: existing.displayName || displayName,
+          role: 'admin',
+        })
+        .where(eq(users.id, existing.id))
+        .returning();
+      return toSafeUser(updated);
+    }
+
+    const platformCode = await generateUniquePlatformCode();
+    const uid = `local:${crypto.randomUUID()}`;
+    const [created] = await db
+      .insert(users)
+      .values({
+        uid,
+        platformCode,
+        email: normalizedEmail,
+        displayName,
+        passwordHash,
+        role: 'admin',
+      })
+      .returning();
+    return toSafeUser(created);
+  }
+
+  if (existing) {
+    throw new AuthActionError(
+      'هذا البريد مسجل بالفعل عبر Google. سجّل الدخول عبر Google ثم يمكنك إضافة كلمة مرور من صفحة حسابي.',
+      409
+    );
+  }
+
+  const passwordHash = hashPassword(password);
+  const platformCode = await generateUniquePlatformCode();
+  const uid = `local:${crypto.randomUUID()}`;
+  const [created] = await db
+    .insert(users)
+    .values({
+      uid,
+      platformCode,
+      email: normalizedEmail,
+      displayName,
+      passwordHash,
+      role: 'customer',
+    })
+    .returning();
+
+  return toSafeUser(created);
+}
+
+export async function loginLocalUser(input: {
+  email: string;
+  password: string;
+}) {
+  await ensureSeeded();
+
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const password = input.password;
+
+  if (!EMAIL_REGEX.test(normalizedEmail) || typeof password !== 'string' || !password) {
+    throw new AuthActionError('يرجى إدخال البريد الإلكتروني وكلمة المرور.', 400);
+  }
+
+  const rows = await db
+    .select()
+    .from(users)
+    .where(sql`lower(${users.email}) = ${normalizedEmail}`)
+    .limit(1);
+  const user = rows[0];
+
+  if (!user) {
+    throw new AuthActionError('البريد الإلكتروني غير مسجل. أنشئ حساباً جديداً أولاً.', 401);
+  }
+
+  if (!user.passwordHash) {
+    if (isOwnerEmail(normalizedEmail)) {
+      throw new AuthActionError(
+        'لم يتم تعيين كلمة مرور لحساب المالك بعد. اضغط تبويب «حساب جديد» لتفعيل كلمة المرور.',
+        401,
+        true
+      );
+    }
+    throw new AuthActionError(
+      'هذا الحساب مسجل عبر Google ولا يملك كلمة مرور بعد. سجّل الدخول عبر Google.',
+      401
+    );
+  }
+
+  if (!verifyPassword(password, user.passwordHash)) {
+    throw new AuthActionError('كلمة المرور غير صحيحة.', 401);
+  }
+
+  return refreshExistingUserOnSignIn(user, normalizedEmail);
+}
+
+export async function updateUserPassword(input: {
+  userId: number;
+  currentPassword?: string;
+  newPassword: string;
+}) {
+  await ensureSeeded();
+  if (
+    typeof input.newPassword !== 'string' ||
+    input.newPassword.length < 6 ||
+    input.newPassword.length > 128
+  ) {
+    throw new AuthActionError('كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل.', 400);
+  }
+
+  const rows = await db
+    .select()
+    .from(users)
+    .where(eq(users.id, input.userId))
+    .limit(1);
+  const user = rows[0];
+  if (!user) {
+    throw new AuthActionError('الحساب غير موجود.', 404);
+  }
+
+  if (user.passwordHash) {
+    if (!input.currentPassword || !verifyPassword(input.currentPassword, user.passwordHash)) {
+      throw new AuthActionError('كلمة المرور الحالية غير صحيحة.', 400);
+    }
+  }
+
+  const passwordHash = hashPassword(input.newPassword);
+  const [updated] = await db
+    .update(users)
+    .set({ passwordHash })
+    .where(eq(users.id, user.id))
+    .returning();
+
+  return toSafeUser(updated);
 }
 
 export async function getPendingAdminInvitationsForUser(targetUserId: number) {

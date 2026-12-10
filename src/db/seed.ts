@@ -246,10 +246,17 @@ async function ensureSchemaTables(): Promise<void> {
   const check = await pool.query<{
     has_settings: string | null;
     has_suppliers: string | null;
+    has_password_col: string | null;
   }>(
-    `SELECT to_regclass('public.store_settings') AS has_settings, to_regclass('public.supplier_providers') AS has_suppliers`
+    `SELECT to_regclass('public.store_settings') AS has_settings,
+            to_regclass('public.supplier_providers') AS has_suppliers,
+            (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'password_hash' LIMIT 1) AS has_password_col`
   );
-  if (check.rows[0]?.has_settings && check.rows[0]?.has_suppliers) {
+  const row = check.rows[0];
+  if (row?.has_settings && row?.has_suppliers) {
+    if (!row.has_password_col) {
+      await pool.query(`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "password_hash" text;`);
+    }
     return;
   }
 
@@ -260,6 +267,7 @@ async function ensureSchemaTables(): Promise<void> {
       "platform_code" text,
       "email" text NOT NULL,
       "display_name" text,
+      "password_hash" text,
       "role" text DEFAULT 'customer' NOT NULL,
       "wallet_balance_cents" integer DEFAULT 0 NOT NULL,
       "is_banned" boolean DEFAULT false NOT NULL,

@@ -147,7 +147,7 @@ export function WalletView({
     firebaseUser,
     profile,
     loading: authLoading,
-    signInWithGoogle,
+    openAuthModal,
     getToken,
     refreshProfile,
   } = useAuth();
@@ -359,13 +359,13 @@ export function WalletView({
           </div>
           <h1 className="font-display text-2xl font-bold text-white">محفظة FOR YOU STORE</h1>
           <p className="text-sm text-slate-300 leading-relaxed">
-            سجّل دخولك بحساب Google لتفعيل محفظتك الخاصة في المنصة، إيداع الأموال عبر طرق الدفع
+            سجّل دخولك لتفعيل محفظتك الخاصة في المنصة، إيداع الأموال عبر طرق الدفع
             المتاحة، والشحن الفوري لأي تطبيق من رصيدك.
           </p>
           <button
             type="button"
             onClick={() => {
-              void signInWithGoogle();
+              openAuthModal();
             }}
             className="shimmer-btn w-full h-12 rounded-xl bg-gradient-to-l from-[#7C3AED] to-[#9333EA] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
           >

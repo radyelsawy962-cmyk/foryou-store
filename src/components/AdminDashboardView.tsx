@@ -107,7 +107,7 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
     firebaseUser,
     profile,
     loading: authLoading,
-    signInWithGoogle,
+    openAuthModal,
     getToken,
     refreshProfile,
   } = useAuth();
@@ -1900,12 +1900,12 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
           <button
             type="button"
             onClick={() => {
-              void signInWithGoogle();
+              openAuthModal();
             }}
             className="shimmer-btn w-full h-12 rounded-xl bg-gradient-to-l from-[#7C3AED] to-[#9333EA] text-white font-semibold text-sm transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <LogIn className="w-4 h-4" />
-            <span>تسجيل الدخول بحساب Google</span>
+            <span>تسجيل الدخول إلى لوحة الإدارة</span>
           </button>
         </div>
       </main>

@@ -374,6 +374,7 @@ export interface UserProfile {
   displayName: string | null;
   role: 'admin' | 'customer';
   walletBalanceCents: number;
+  hasPassword?: boolean;
   isOwner: boolean;
   isBanned: boolean;
   bannedUntil: string | null;

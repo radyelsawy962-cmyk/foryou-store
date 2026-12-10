@@ -14,6 +14,7 @@ export const users = pgTable('users', {
   platformCode: text('platform_code'),
   email: text('email').notNull(),
   displayName: text('display_name'),
+  passwordHash: text('password_hash'),
   role: text('role').notNull().default('customer'), // 'admin' | 'customer'
   walletBalanceCents: integer('wallet_balance_cents').notNull().default(0),
   isBanned: boolean('is_banned').notNull().default(false),

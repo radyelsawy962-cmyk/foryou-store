@@ -8,7 +8,14 @@ import {
   requireAuth,
   requireOwner,
 } from './middleware/auth.ts';
-import { getPendingAdminInvitationsForUser } from './db/users.ts';
+import {
+  AuthActionError,
+  getPendingAdminInvitationsForUser,
+  loginLocalUser,
+  registerLocalUser,
+  updateUserPassword,
+} from './db/users.ts';
+import { signLocalSessionToken } from './lib/local-auth.ts';
 import {
   adminAdjustUserWalletBalance,
   adminDeleteVerifiedAppAccount,
@@ -120,10 +127,114 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
 }
 
 const publicLookupLimiter = createRateLimiter(30, 60_000);
+const authEndpointLimiter = createRateLimiter(20, 10 * 60_000);
 
 // Health check
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
+});
+
+// Register with Email + Password (works independently on Netlify & Supabase)
+app.post('/api/auth/register', authEndpointLimiter, async (req, res) => {
+  try {
+    const { email, password, displayName, ownerSetupCode } = req.body ?? {};
+    const user = await registerLocalUser({
+      email: typeof email === 'string' ? email : '',
+      password: typeof password === 'string' ? password : '',
+      displayName: typeof displayName === 'string' ? displayName : undefined,
+      ownerSetupCode: typeof ownerSetupCode === 'string' ? ownerSetupCode : undefined,
+    });
+    const token = signLocalSessionToken({
+      uid: user.uid,
+      userId: user.id,
+      email: user.email,
+    });
+    const pendingInvitations = user.isBanned
+      ? []
+      : await getPendingAdminInvitationsForUser(user.id);
+    res.status(201).json({
+      token,
+      user: {
+        ...user,
+        pendingInvitations,
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof AuthActionError) {
+      return res.status(error.statusCode).json({
+        error: error.message,
+        ...(error.requiresOwnerCode ? { requiresOwnerCode: true } : {}),
+      });
+    }
+    const msg = error instanceof Error ? error.message : 'تعذر إنشاء الحساب.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Login with Email + Password (works independently on Netlify & Supabase)
+app.post('/api/auth/login', authEndpointLimiter, async (req, res) => {
+  try {
+    const { email, password } = req.body ?? {};
+    const user = await loginLocalUser({
+      email: typeof email === 'string' ? email : '',
+      password: typeof password === 'string' ? password : '',
+    });
+    const token = signLocalSessionToken({
+      uid: user.uid,
+      userId: user.id,
+      email: user.email,
+    });
+    const pendingInvitations = user.isBanned
+      ? []
+      : await getPendingAdminInvitationsForUser(user.id);
+    res.json({
+      token,
+      user: {
+        ...user,
+        pendingInvitations,
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof AuthActionError) {
+      return res.status(error.statusCode).json({
+        error: error.message,
+        ...(error.requiresOwnerCode ? { requiresOwnerCode: true } : {}),
+      });
+    }
+    const msg = error instanceof Error ? error.message : 'تعذر تسجيل الدخول.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Set or update account password while signed in
+app.post('/api/account/password', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser) {
+      return res.status(401).json({ error: 'غير مصرح.' });
+    }
+    const { currentPassword, newPassword } = req.body ?? {};
+    const updatedUser = await updateUserPassword({
+      userId: req.dbUser.id,
+      currentPassword: typeof currentPassword === 'string' ? currentPassword : undefined,
+      newPassword: typeof newPassword === 'string' ? newPassword : '',
+    });
+    const pendingInvitations = updatedUser.isBanned
+      ? []
+      : await getPendingAdminInvitationsForUser(updatedUser.id);
+    res.json({
+      ok: true,
+      user: {
+        ...updatedUser,
+        pendingInvitations,
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof AuthActionError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث كلمة المرور.';
+    res.status(500).json({ error: msg });
+  }
 });
 
 // Current signed-in user profile, role & pending admin invitations

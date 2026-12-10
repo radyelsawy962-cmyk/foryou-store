@@ -60,7 +60,7 @@ export default defineConfig(() => {
             'icon.svg',
           ],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/\.netlify\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/\.netlify\//, /^\/__\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
