@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="70%">
+      <stop offset="0%" stop-color="#4C1D95" />
+      <stop offset="52%" stop-color="#1B1038" />
+      <stop offset="100%" stop-color="#07070D" />
+    </radialGradient>
+    <linearGradient id="gold" x1="64" y1="48" x2="448" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF9C3" />
+      <stop offset="35%" stop-color="#FACC15" />
+      <stop offset="75%" stop-color="#EAB308" />
+      <stop offset="100%" stop-color="#B45309" />
+    </linearGradient>
+    <linearGradient id="goldDeep" x1="80" y1="80" x2="432" y2="432" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#78350F" />
+    </linearGradient>
+    <linearGradient id="ruby" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FDA4AF" />
+      <stop offset="45%" stop-color="#F43F5E" />
+      <stop offset="100%" stop-color="#9F1239" />
+    </linearGradient>
+    <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#A5F3FC" />
+      <stop offset="50%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#0E7490" />
+    </linearGradient>
+    <linearGradient id="emerald" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#A7F3D0" />
+      <stop offset="50%" stop-color="#34D399" />
+      <stop offset="100%" stop-color="#047857" />
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <rect x="28" y="28" width="456" height="456" rx="92" stroke="url(#gold)" stroke-width="10" stroke-opacity="0.86" />
+  <rect x="48" y="48" width="416" height="416" rx="76" stroke="#A78BFA" stroke-width="4" stroke-opacity="0.35" />
+
+  <circle cx="96" cy="120" r="8" fill="#FEF08A" opacity="0.88" />
+  <circle cx="416" cy="120" r="8" fill="#38BDF8" opacity="0.88" />
+  <circle cx="256" cy="60" r="6" fill="#FFFFFF" opacity="0.92" />
+
+  <!-- Royal Crown -->
+  <path
+    d="M144 148L172 88L220 120L256 68L292 120L340 88L368 148L352 172H160L144 148Z"
+    fill="url(#gold)"
+    stroke="#78350F"
+    stroke-width="5"
+    stroke-linejoin="round"
+  />
+  <circle cx="256" cy="124" r="14" fill="url(#ruby)" stroke="#FEF08A" stroke-width="3.5" />
+  <circle cx="192" cy="132" r="10" fill="url(#cyan)" />
+  <circle cx="320" cy="132" r="10" fill="url(#emerald)" />
+
+  <!-- Coins Left -->
+  <ellipse cx="104" cy="412" rx="42" ry="19" fill="url(#goldDeep)" stroke="#FDE047" stroke-width="4" />
+  <ellipse cx="104" cy="394" rx="42" ry="19" fill="url(#gold)" stroke="#FEF9C3" stroke-width="4" />
+  <ellipse cx="116" cy="376" rx="36" ry="16" fill="url(#gold)" stroke="#FEF9C3" stroke-width="4" />
+
+  <!-- Coins Right -->
+  <ellipse cx="408" cy="412" rx="42" ry="19" fill="url(#goldDeep)" stroke="#FDE047" stroke-width="4" />
+  <ellipse cx="408" cy="394" rx="42" ry="19" fill="url(#gold)" stroke="#FEF9C3" stroke-width="4" />
+  <ellipse cx="396" cy="376" rx="36" ry="16" fill="url(#gold)" stroke="#FEF9C3" stroke-width="4" />
+
+  <!-- Side Gems -->
+  <polygon points="72,256 96,228 120,256 96,284" fill="url(#cyan)" stroke="#E0F2FE" stroke-width="3.5" />
+  <polygon points="392,256 416,228 440,256 416,284" fill="url(#ruby)" stroke="#FFE4E6" stroke-width="3.5" />
+
+  <!-- Bottom Diamond -->
+  <polygon points="256,396 288,424 256,456 224,424" fill="url(#cyan)" stroke="#FEF08A" stroke-width="4.5" />
+
+  <!-- FY 3D Shadow -->
+  <g transform="translate(8, 10)" opacity="0.65">
+    <path d="M132 196H240V232H172V268H224V300H172V372H132V196Z" fill="#451A03" />
+    <path d="M256 196H298L322 264L346 196H388L342 304V372H302V304L256 196Z" fill="#451A03" />
+  </g>
+
+  <!-- FY Foreground Gold -->
+  <path
+    d="M132 196H240V232H172V268H224V300H172V372H132V196Z"
+    fill="url(#gold)"
+    stroke="#FEF9C3"
+    stroke-width="4"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M256 196H298L322 264L346 196H388L342 304V372H302V304L256 196Z"
+    fill="url(#gold)"
+    stroke="#FEF9C3"
+    stroke-width="4"
+    stroke-linejoin="round"
+  />
+</svg>

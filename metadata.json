@@ -1,0 +1,6 @@
+{
+  "name": "FOR YOU — منصة شحن الكوينز والجواهر",
+  "description": "منصة عربية متكاملة لشحن كوينز وجواهر تطبيقات الدردشة الصوتية والبث المباشر بشكل فوري وآمن.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

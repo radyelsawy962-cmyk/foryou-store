@@ -1,0 +1,1240 @@
+import dotenv from 'dotenv';
+import express from 'express';
+import {
+  type AuthRequest,
+  formatBanErrorMessage,
+  optionalAuth,
+  requireAdmin,
+  requireAuth,
+  requireOwner,
+} from './middleware/auth.ts';
+import { getPendingAdminInvitationsForUser } from './db/users.ts';
+import {
+  adminAdjustUserWalletBalance,
+  adminDeleteVerifiedAppAccount,
+  adminUpsertVerifiedAppAccount,
+  applyUserBan,
+  cancelAdminInvitation,
+  createAppFrame,
+  createAppPackage,
+  createCustomSection,
+  createCustomSectionItem,
+  createDepositMethod,
+  createStoreApp,
+  createStoreBanner,
+  createSupportTicket,
+  createTopUpOrder,
+  createWalletDepositRequest,
+  deleteAppFrame,
+  deleteAppPackage,
+  deleteCustomSection,
+  deleteCustomSectionItem,
+  deleteDepositMethod,
+  deleteStoreApp,
+  deleteStoreBanner,
+  getAdminOverview,
+  getCustomMusicAudioPayload,
+  getCustomerWalletOverview,
+  getPublicStorefront,
+  listActiveAppsWithPackages,
+  listMySupportTickets,
+  listOrdersForUser,
+  listUserNotifications,
+  markUserNotificationsRead,
+  removeAdminMember,
+  reorderStoreApp,
+  replySupportTicket,
+  respondToAdminInvitation,
+  reviewWalletDepositRequest,
+  sendAdminInvitation,
+  trackOrderByNumber,
+  updateAppCoinVault,
+  updateAppFrame,
+  updateAppPackage,
+  updateCustomSection,
+  updateCustomSectionItem,
+  updateDepositMethod,
+  updateMainStoreSettings,
+  updateOrderStatus,
+  updateStoreApp,
+  updateStoreBanner,
+  verifyTargetIdForApp,
+} from './db/store.ts';
+import {
+  deleteSupplierProvider,
+  dispatchOrderToSupplier,
+  handleSupplierWebhook,
+  listSafeSupplierProviders,
+  syncOrderWithSupplier,
+  testSupplierProviderBalance,
+  upsertSupplierProvider,
+} from './db/supplier.ts';
+
+dotenv.config();
+
+export const app = express();
+
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  if (req.url.startsWith('/.netlify/functions/api')) {
+    req.url = req.url.replace(/^\/\.netlify\/functions\/api/, '/api') || '/api/health';
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
+app.use(
+  express.json({
+    limit: '10mb',
+    verify: (req, _res, buf) => {
+      (req as AuthRequest & { rawBody?: string }).rawBody = buf.toString('utf8');
+    },
+  })
+);
+
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+  return (req: AuthRequest, res: express.Response, next: express.NextFunction) => {
+    const key = req.ip || 'unknown';
+    const now = Date.now();
+    const current = buckets.get(key);
+    if (!current || now >= current.resetAt) {
+      buckets.set(key, { count: 1, resetAt: now + windowMs });
+      if (buckets.size > 5000) {
+        for (const [k, v] of buckets) {
+          if (now >= v.resetAt) buckets.delete(k);
+        }
+      }
+      return next();
+    }
+    if (current.count >= maxRequests) {
+      return res
+        .status(429)
+        .json({ error: 'طلبات كثيرة متتالية. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.' });
+    }
+    current.count += 1;
+    return next();
+  };
+}
+
+const publicLookupLimiter = createRateLimiter(30, 60_000);
+
+// Health check
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true });
+});
+
+// Current signed-in user profile, role & pending admin invitations
+app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser) {
+      return res.status(401).json({ error: 'غير مصرح.' });
+    }
+    const pendingInvitations = req.dbUser.isBanned
+      ? []
+      : await getPendingAdminInvitationsForUser(req.dbUser.id);
+    res.json({
+      user: {
+        ...req.dbUser,
+        pendingInvitations,
+      },
+    });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحميل بيانات الحساب.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Accept or decline an in-platform admin team invitation
+app.post(
+  '/api/account/invitations/:id/respond',
+  requireAuth,
+  async (req: AuthRequest, res) => {
+    try {
+      if (!req.dbUser) {
+        return res.status(401).json({ error: 'غير مصرح.' });
+      }
+      if (req.dbUser.isBanned) {
+        return res.status(403).json({ error: formatBanErrorMessage(req.dbUser) });
+      }
+      const invitationId = Number(req.params.id);
+      const { action } = req.body ?? {};
+      if (!Number.isInteger(invitationId) || (action !== 'accept' && action !== 'decline')) {
+        return res.status(400).json({ error: 'طلب الرد على الدعوة غير صالح.' });
+      }
+      const result = await respondToAdminInvitation({
+        invitationId,
+        userId: req.dbUser.id,
+        action,
+      });
+      res.json(result);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'تعذر معالجة الدعوة.';
+      res.status(400).json({ error: msg });
+    }
+  }
+);
+
+// Signed-in customer's own order history
+app.get('/api/orders/my', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser) {
+      return res.status(401).json({ error: 'غير مصرح.' });
+    }
+    const orders = await listOrdersForUser(req.dbUser.id);
+    res.json({ orders });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر جلب الطلبات.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Signed-in customer's wallet balance, deposits, and transaction ledger
+app.get('/api/wallet/me', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser) {
+      return res.status(401).json({ error: 'غير مصرح.' });
+    }
+    const wallet = await getCustomerWalletOverview(req.dbUser.id);
+    res.json(wallet);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر جلب بيانات المحفظة.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Signed-in user notifications
+app.get('/api/notifications', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser) {
+      return res.status(401).json({ error: 'غير مصرح.' });
+    }
+    const result = await listUserNotifications(req.dbUser.id);
+    res.json(result);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر جلب الإشعارات.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+app.post('/api/notifications/read', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser) {
+      return res.status(401).json({ error: 'غير مصرح.' });
+    }
+    const { id } = req.body ?? {};
+    const parsedId =
+      id !== undefined && Number.isInteger(Number(id)) ? Number(id) : undefined;
+    const result = await markUserNotificationsRead(req.dbUser.id, parsedId);
+    res.json(result);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث الإشعارات.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Support / Complaints inbox
+app.post(
+  '/api/support/tickets',
+  publicLookupLimiter,
+  optionalAuth,
+  async (req: AuthRequest, res) => {
+    try {
+      if (req.dbUser?.isBanned) {
+        return res.status(403).json({ error: formatBanErrorMessage(req.dbUser) });
+      }
+      const { senderName, senderContact, subject, orderNumber, message } =
+        req.body ?? {};
+      if (
+        typeof senderName !== 'string' ||
+        typeof senderContact !== 'string' ||
+        typeof message !== 'string'
+      ) {
+        return res
+          .status(400)
+          .json({ error: 'يرجى استكمال الاسم ووسيلة التواصل وتفاصيل الرسالة.' });
+      }
+      const ticket = await createSupportTicket({
+        userId: req.dbUser?.id ?? null,
+        senderName,
+        senderContact,
+        subject: typeof subject === 'string' ? subject : undefined,
+        orderNumber: typeof orderNumber === 'string' ? orderNumber : null,
+        message,
+      });
+      res.status(201).json({ ticket });
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'تعذر إرسال الرسالة.';
+      res.status(400).json({ error: msg });
+    }
+  }
+);
+
+app.get('/api/support/my', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser) {
+      return res.status(401).json({ error: 'غير مصرح.' });
+    }
+    const tickets = await listMySupportTickets(req.dbUser.id);
+    res.json({ tickets });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر جلب الشكاوى والرسائل.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Submit a new wallet deposit request
+app.post('/api/wallet/deposits', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser) {
+      return res.status(401).json({ error: 'غير مصرح.' });
+    }
+    if (req.dbUser.isBanned) {
+      return res.status(403).json({ error: formatBanErrorMessage(req.dbUser) });
+    }
+
+    const {
+      method,
+      amountCents,
+      localAmountText,
+      senderReference,
+      receiptImageData,
+      customerNote,
+    } = req.body ?? {};
+
+    if (
+      typeof method !== 'string' ||
+      typeof senderReference !== 'string' ||
+      typeof receiptImageData !== 'string'
+    ) {
+      return res.status(400).json({ error: 'يرجى استكمال كافة بيانات الإيداع والإيصال.' });
+    }
+
+    const deposit = await createWalletDepositRequest({
+      userId: req.dbUser.id,
+      isAdmin: req.dbUser.role === 'admin' && !req.dbUser.isBanned,
+      method,
+      amountCents: Number(amountCents),
+      localAmountText: typeof localAmountText === 'string' ? localAmountText : null,
+      senderReference,
+      receiptImageData,
+      customerNote: typeof customerNote === 'string' ? customerNote : null,
+    });
+
+    res.status(201).json({ deposit });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إرسال طلب الإيداع.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Public storefront catalog + banners + UI settings + frames + custom sections
+app.get('/api/storefront', async (_req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = await getPublicStorefront();
+    res.json(data);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحميل المتجر.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Public custom storefront background audio stream
+app.get('/api/storefront/music', async (req, res) => {
+  try {
+    const payload = await getCustomMusicAudioPayload();
+    if (!payload) {
+      return res.status(404).end();
+    }
+
+    const total = payload.buffer.length;
+    const range = req.headers.range;
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (range) {
+      const match = range.match(/^bytes=(\d*)-(\d*)$/);
+      if (!match) {
+        return res.status(416).end();
+      }
+      const start = match[1] ? Number(match[1]) : 0;
+      const end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+      if (start >= total || end >= total || start > end) {
+        return res.status(416).end();
+      }
+      const chunk = payload.buffer.subarray(start, end + 1);
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+      res.setHeader('Content-Length', String(chunk.length));
+      res.setHeader('Content-Type', payload.mimeType);
+      return res.send(chunk);
+    }
+
+    res.setHeader('Content-Length', String(total));
+    res.setHeader('Content-Type', payload.mimeType);
+    return res.send(payload.buffer);
+  } catch (error) {
+    console.error('Failed to stream storefront music:', error);
+    return res.status(500).end();
+  }
+});
+
+// Public catalog: active apps and their active packages
+app.get('/api/apps', async (_req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = await listActiveAppsWithPackages();
+    res.json({ apps: data });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحميل التطبيقات.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Public User ID format & account check for a given app (rate-limited)
+app.post('/api/verify-id', publicLookupLimiter, async (req, res) => {
+  try {
+    const { appSlug, targetUserId } = req.body ?? {};
+    if (typeof appSlug !== 'string' || typeof targetUserId !== 'string') {
+      return res.status(400).json({ valid: false, message: 'بيانات التحقق غير مكتملة.' });
+    }
+    const result = await verifyTargetIdForApp(appSlug, targetUserId);
+    res.json(result);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'فشل التحقق من المعرف.';
+    res.status(500).json({ valid: false, message: msg });
+  }
+});
+
+// Create a top-up order
+app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
+  try {
+    if (req.dbUser?.isBanned) {
+      return res.status(403).json({ error: formatBanErrorMessage(req.dbUser) });
+    }
+    const {
+      appId,
+      packageId,
+      coinsAmount,
+      targetUserId,
+      targetAccountName,
+      paymentMethod,
+      receiptImageData,
+      customerNote,
+    } = req.body ?? {};
+
+    const parsedAppId = Number(appId);
+    const parsedCoinsAmount =
+      coinsAmount !== undefined && coinsAmount !== null ? Number(coinsAmount) : null;
+    const parsedPkgId =
+      packageId !== undefined && packageId !== null ? Number(packageId) : null;
+
+    if (
+      !Number.isInteger(parsedAppId) ||
+      (parsedCoinsAmount === null && parsedPkgId === null) ||
+      (parsedCoinsAmount !== null && !Number.isInteger(parsedCoinsAmount)) ||
+      (parsedPkgId !== null && !Number.isInteger(parsedPkgId)) ||
+      typeof targetUserId !== 'string' ||
+      typeof paymentMethod !== 'string'
+    ) {
+      return res.status(400).json({ error: 'يرجى استكمال كافة الحقول المطلوبة للطلب.' });
+    }
+
+    const order = await createTopUpOrder({
+      userId: req.dbUser?.id ?? null,
+      isAdmin: Boolean(req.dbUser?.role === 'admin' && !req.dbUser?.isBanned),
+      appId: parsedAppId,
+      packageId: parsedPkgId,
+      coinsAmount: parsedCoinsAmount,
+      targetUserId,
+      targetAccountName:
+        typeof targetAccountName === 'string' ? targetAccountName : null,
+      paymentMethod,
+      receiptImageData:
+        typeof receiptImageData === 'string' ? receiptImageData : null,
+      customerNote: typeof customerNote === 'string' ? customerNote : null,
+    });
+
+    res.status(201).json({ order });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إنشاء الطلب.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Public order tracking by Order ID
+app.get(
+  '/api/orders/track/:orderNumber',
+  publicLookupLimiter,
+  optionalAuth,
+  async (req: AuthRequest, res) => {
+    try {
+      const order = await trackOrderByNumber(req.params.orderNumber || '', {
+        viewerUserId: req.dbUser?.id ?? null,
+        viewerIsAdmin: Boolean(req.dbUser?.role === 'admin' && !req.dbUser?.isBanned),
+      });
+      if (!order) {
+        return res
+          .status(404)
+          .json({ error: 'لم يتم العثور على طلب بهذا الرقم. تأكد من رقم الطلب.' });
+      }
+      res.json({ order });
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'تعذر البحث عن الطلب.';
+      res.status(500).json({ error: msg });
+    }
+  }
+);
+
+// Admin endpoints
+app.get('/api/admin/overview', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const overview = await getAdminOverview(Boolean(req.dbUser?.isOwner));
+    res.json(overview);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحميل لوحة الإدارة.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+app.patch('/api/admin/orders/:id', requireAdmin, async (req, res) => {
+  try {
+    const orderId = Number(req.params.id);
+    const { status, adminNote } = req.body ?? {};
+    if (!Number.isInteger(orderId) || typeof status !== 'string') {
+      return res.status(400).json({ error: 'بيانات تحديث الطلب غير صالحة.' });
+    }
+    const updated = await updateOrderStatus(
+      orderId,
+      status,
+      typeof adminNote === 'string' ? adminNote : undefined
+    );
+    res.json({ order: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث حالة الطلب.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Apps CRUD + Auto-Sequential Reorder
+app.post('/api/admin/apps/reorder', requireAdmin, async (req, res) => {
+  try {
+    const { appId, direction, orderedIds } = req.body ?? {};
+    const updatedOrder = await reorderStoreApp({
+      appId: Number.isInteger(Number(appId)) ? Number(appId) : undefined,
+      direction: direction === 'up' || direction === 'down' ? direction : undefined,
+      orderedIds: Array.isArray(orderedIds)
+        ? orderedIds.map(Number).filter(Number.isInteger)
+        : undefined,
+    });
+    res.json({ appsOrder: updatedOrder });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إعادة ترتيب التطبيقات.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.post('/api/admin/apps', requireAdmin, async (req, res) => {
+  try {
+    const {
+      name,
+      nameAr,
+      category,
+      currencyUnit,
+      descriptionAr,
+      idHelperAr,
+      imageUrl,
+      rateCoins,
+      ratePriceCents,
+      minCoins,
+      sortOrder,
+    } = req.body ?? {};
+    if (typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'اسم التطبيق مطلوب.' });
+    }
+    const created = await createStoreApp({
+      name,
+      nameAr: typeof nameAr === 'string' ? nameAr : undefined,
+      category: category === 'voice' ? 'voice' : 'live',
+      currencyUnit: typeof currencyUnit === 'string' ? currencyUnit : 'كوينز',
+      descriptionAr: typeof descriptionAr === 'string' ? descriptionAr : '',
+      idHelperAr: typeof idHelperAr === 'string' ? idHelperAr : '',
+      imageUrl: typeof imageUrl === 'string' ? imageUrl : undefined,
+      rateCoins: Number.isFinite(Number(rateCoins)) ? Number(rateCoins) : undefined,
+      ratePriceCents: Number.isFinite(Number(ratePriceCents))
+        ? Number(ratePriceCents)
+        : undefined,
+      minCoins: Number.isFinite(Number(minCoins)) ? Number(minCoins) : undefined,
+      sortOrder: Number.isFinite(Number(sortOrder)) ? Number(sortOrder) : undefined,
+    });
+    res.status(201).json({ app: created });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إضافة التطبيق.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.patch('/api/admin/apps/:id', requireAdmin, async (req, res) => {
+  try {
+    const appId = Number(req.params.id);
+    if (!Number.isInteger(appId)) {
+      return res.status(400).json({ error: 'معرف التطبيق غير صالح.' });
+    }
+    const updated = await updateStoreApp(appId, req.body ?? {});
+    res.json({ app: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث التطبيق.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.delete('/api/admin/apps/:id', requireAdmin, async (req, res) => {
+  try {
+    const appId = Number(req.params.id);
+    if (!Number.isInteger(appId)) {
+      return res.status(400).json({ error: 'معرف التطبيق غير صالح.' });
+    }
+    const deleted = await deleteStoreApp(appId);
+    res.json({ app: deleted });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر حذف التطبيق.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// App Icon Frames CRUD
+app.post('/api/admin/frames', requireAdmin, async (req, res) => {
+  try {
+    const created = await createAppFrame(req.body ?? {});
+    res.status(201).json({ frame: created });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إضافة الإطار.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.patch('/api/admin/frames/:id', requireAdmin, async (req, res) => {
+  try {
+    const frameId = Number(req.params.id);
+    if (!Number.isInteger(frameId)) {
+      return res.status(400).json({ error: 'معرف الإطار غير صالح.' });
+    }
+    const updated = await updateAppFrame(frameId, req.body ?? {});
+    res.json({ frame: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث الإطار.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.delete('/api/admin/frames/:id', requireAdmin, async (req, res) => {
+  try {
+    const frameId = Number(req.params.id);
+    if (!Number.isInteger(frameId)) {
+      return res.status(400).json({ error: 'معرف الإطار غير صالح.' });
+    }
+    const deleted = await deleteAppFrame(frameId);
+    res.json({ frame: deleted });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر حذف الإطار.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Custom Homepage Sections & Internal Items CRUD
+app.post('/api/admin/sections', requireAdmin, async (req, res) => {
+  try {
+    const created = await createCustomSection(req.body ?? {});
+    res.status(201).json({ section: created });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إنشاء القسم.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.patch('/api/admin/sections/:id', requireAdmin, async (req, res) => {
+  try {
+    const sectionId = Number(req.params.id);
+    if (!Number.isInteger(sectionId)) {
+      return res.status(400).json({ error: 'معرف القسم غير صالح.' });
+    }
+    const updated = await updateCustomSection(sectionId, req.body ?? {});
+    res.json({ section: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث القسم.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.delete('/api/admin/sections/:id', requireAdmin, async (req, res) => {
+  try {
+    const sectionId = Number(req.params.id);
+    if (!Number.isInteger(sectionId)) {
+      return res.status(400).json({ error: 'معرف القسم غير صالح.' });
+    }
+    const deleted = await deleteCustomSection(sectionId);
+    res.json({ section: deleted });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر حذف القسم.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.post('/api/admin/section-items', requireAdmin, async (req, res) => {
+  try {
+    const parsedSectionId = Number(req.body?.sectionId);
+    if (!Number.isInteger(parsedSectionId)) {
+      return res.status(400).json({ error: 'يرجى تحديد القسم التابع له العنصر.' });
+    }
+    const created = await createCustomSectionItem({
+      ...req.body,
+      sectionId: parsedSectionId,
+    });
+    res.status(201).json({ item: created });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إضافة العنصر.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.patch('/api/admin/section-items/:id', requireAdmin, async (req, res) => {
+  try {
+    const itemId = Number(req.params.id);
+    if (!Number.isInteger(itemId)) {
+      return res.status(400).json({ error: 'معرف العنصر غير صالح.' });
+    }
+    const updated = await updateCustomSectionItem(itemId, req.body ?? {});
+    res.json({ item: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث العنصر.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.delete('/api/admin/section-items/:id', requireAdmin, async (req, res) => {
+  try {
+    const itemId = Number(req.params.id);
+    if (!Number.isInteger(itemId)) {
+      return res.status(400).json({ error: 'معرف العنصر غير صالح.' });
+    }
+    const deleted = await deleteCustomSectionItem(itemId);
+    res.json({ item: deleted });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر حذف العنصر.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Admin Verified App Accounts Directory
+app.post('/api/admin/verified-accounts', requireAdmin, async (req, res) => {
+  try {
+    const { appId, targetUserId, displayName, avatarUrl } = req.body ?? {};
+    const parsedAppId = Number(appId);
+    if (
+      !Number.isInteger(parsedAppId) ||
+      typeof targetUserId !== 'string' ||
+      typeof displayName !== 'string'
+    ) {
+      return res
+        .status(400)
+        .json({ error: 'يرجى تحديد التطبيق وإدخال رقم المعرف واسم الشخص.' });
+    }
+    const saved = await adminUpsertVerifiedAppAccount({
+      appId: parsedAppId,
+      targetUserId,
+      displayName,
+      avatarUrl: typeof avatarUrl === 'string' ? avatarUrl : null,
+    });
+    res.status(201).json({ account: saved });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر حفظ الحساب الموثق.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.delete('/api/admin/verified-accounts/:id', requireAdmin, async (req, res) => {
+  try {
+    const accountId = Number(req.params.id);
+    if (!Number.isInteger(accountId)) {
+      return res.status(400).json({ error: 'معرف السجل غير صالح.' });
+    }
+    const deleted = await adminDeleteVerifiedAppAccount(accountId);
+    res.json({ account: deleted });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر حذف الحساب الموثق.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// App Coin Vault / Stock Management
+app.post('/api/admin/apps/:id/stock', requireAdmin, async (req, res) => {
+  try {
+    const appId = Number(req.params.id);
+    if (!Number.isInteger(appId)) {
+      return res.status(400).json({ error: 'معرف التطبيق غير صالح.' });
+    }
+    const { trackStock, mode, amount } = req.body ?? {};
+    const updated = await updateAppCoinVault(appId, {
+      trackStock: trackStock !== undefined ? Boolean(trackStock) : undefined,
+      mode: mode === 'set' || mode === 'add' || mode === 'deduct' ? mode : undefined,
+      amount: amount !== undefined ? Number(amount) : undefined,
+    });
+    res.json({ app: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث مخزون الكوينز.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Deposit Methods CRUD
+app.post('/api/admin/deposit-methods', requireAdmin, async (req, res) => {
+  try {
+    const {
+      nameAr,
+      accountLabelAr,
+      accountValue,
+      instructionsAr,
+      imageUrl,
+      isActive,
+      sortOrder,
+    } = req.body ?? {};
+    if (
+      typeof nameAr !== 'string' ||
+      typeof accountLabelAr !== 'string' ||
+      typeof accountValue !== 'string'
+    ) {
+      return res.status(400).json({ error: 'يرجى استكمال بيانات طريقة الإيداع.' });
+    }
+    const created = await createDepositMethod({
+      nameAr,
+      accountLabelAr,
+      accountValue,
+      instructionsAr: typeof instructionsAr === 'string' ? instructionsAr : '',
+      imageUrl: typeof imageUrl === 'string' ? imageUrl : undefined,
+      isActive: isActive !== undefined ? Boolean(isActive) : true,
+      sortOrder: Number.isFinite(Number(sortOrder)) ? Number(sortOrder) : undefined,
+    });
+    res.status(201).json({ depositMethod: created });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إضافة طريقة الإيداع.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.patch('/api/admin/deposit-methods/:id', requireAdmin, async (req, res) => {
+  try {
+    const methodId = Number(req.params.id);
+    if (!Number.isInteger(methodId)) {
+      return res.status(400).json({ error: 'معرف طريقة الإيداع غير صالح.' });
+    }
+    const updated = await updateDepositMethod(methodId, req.body ?? {});
+    res.json({ depositMethod: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث طريقة الإيداع.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.delete('/api/admin/deposit-methods/:id', requireAdmin, async (req, res) => {
+  try {
+    const methodId = Number(req.params.id);
+    if (!Number.isInteger(methodId)) {
+      return res.status(400).json({ error: 'معرف طريقة الإيداع غير صالح.' });
+    }
+    const deleted = await deleteDepositMethod(methodId);
+    res.json({ depositMethod: deleted });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر حذف طريقة الإيداع.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Packages CRUD
+app.post('/api/admin/packages', requireAdmin, async (req, res) => {
+  try {
+    const { appId, title, coinsAmount, bonusCoins, priceCents, isPopular } =
+      req.body ?? {};
+    const parsedAppId = Number(appId);
+    const parsedCoins = Number(coinsAmount);
+    const parsedBonus = Number(bonusCoins || 0);
+    const parsedPrice = Number(priceCents);
+
+    if (
+      !Number.isInteger(parsedAppId) ||
+      typeof title !== 'string' ||
+      !Number.isFinite(parsedCoins) ||
+      !Number.isFinite(parsedPrice)
+    ) {
+      return res.status(400).json({ error: 'بيانات الباقة غير صالحة.' });
+    }
+
+    const created = await createAppPackage({
+      appId: parsedAppId,
+      title,
+      coinsAmount: parsedCoins,
+      bonusCoins: parsedBonus,
+      priceCents: parsedPrice,
+      isPopular: Boolean(isPopular),
+    });
+    res.status(201).json({ package: created });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إنشاء الباقة.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.patch('/api/admin/packages/:id', requireAdmin, async (req, res) => {
+  try {
+    const packageId = Number(req.params.id);
+    if (!Number.isInteger(packageId)) {
+      return res.status(400).json({ error: 'معرف الباقة غير صالح.' });
+    }
+    const updated = await updateAppPackage(packageId, req.body ?? {});
+    res.json({ package: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث الباقة.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.delete('/api/admin/packages/:id', requireAdmin, async (req, res) => {
+  try {
+    const packageId = Number(req.params.id);
+    if (!Number.isInteger(packageId)) {
+      return res.status(400).json({ error: 'معرف الباقة غير صالح.' });
+    }
+    const deleted = await deleteAppPackage(packageId);
+    res.json({ package: deleted });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر حذف الباقة.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Banners CRUD
+app.post('/api/admin/banners', requireAdmin, async (req, res) => {
+  try {
+    const created = await createStoreBanner(req.body ?? {});
+    res.status(201).json({ banner: created });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إضافة البنر.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.patch('/api/admin/banners/:id', requireAdmin, async (req, res) => {
+  try {
+    const bannerId = Number(req.params.id);
+    if (!Number.isInteger(bannerId)) {
+      return res.status(400).json({ error: 'معرف البنر غير صالح.' });
+    }
+    const updated = await updateStoreBanner(bannerId, req.body ?? {});
+    res.json({ banner: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث البنر.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.delete('/api/admin/banners/:id', requireAdmin, async (req, res) => {
+  try {
+    const bannerId = Number(req.params.id);
+    if (!Number.isInteger(bannerId)) {
+      return res.status(400).json({ error: 'معرف البنر غير صالح.' });
+    }
+    const deleted = await deleteStoreBanner(bannerId);
+    res.json({ banner: deleted });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر حذف البنر.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Storefront UI, Frames, WhatsApp & Deposit Settings
+app.patch('/api/admin/settings', requireAdmin, async (req, res) => {
+  try {
+    const updated = await updateMainStoreSettings(req.body ?? {});
+    res.json({ settings: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث إعدادات الواجهة.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// User Ban / Unban management
+app.post('/api/admin/users/ban', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser) {
+      return res.status(401).json({ error: 'غير مصرح.' });
+    }
+    const { targetUserId, platformCode, duration, reason } = req.body ?? {};
+    if (typeof duration !== 'string') {
+      return res.status(400).json({ error: 'يرجى تحديد مدة الحظر.' });
+    }
+    const updated = await applyUserBan({
+      actorUserId: req.dbUser.id,
+      actorIsOwner: req.dbUser.isOwner,
+      targetUserId: Number.isInteger(Number(targetUserId))
+        ? Number(targetUserId)
+        : undefined,
+      platformCode: typeof platformCode === 'string' ? platformCode : undefined,
+      duration,
+      reason: typeof reason === 'string' ? reason : undefined,
+    });
+    res.json({ user: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث حالة الحظر.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Admin approve/reject wallet deposit request
+app.patch('/api/admin/deposits/:id', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser) {
+      return res.status(401).json({ error: 'غير مصرح.' });
+    }
+    const depositId = Number(req.params.id);
+    const { action, adminNote } = req.body ?? {};
+    if (!Number.isInteger(depositId) || (action !== 'approve' && action !== 'reject')) {
+      return res.status(400).json({ error: 'طلب مراجعة الإيداع غير صالح.' });
+    }
+    const deposit = await reviewWalletDepositRequest({
+      depositId,
+      actorUserId: req.dbUser.id,
+      action,
+      adminNote: typeof adminNote === 'string' ? adminNote : null,
+    });
+    res.json({ deposit });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر مراجعة طلب الإيداع.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Admin manual wallet balance credit/debit
+app.post('/api/admin/users/wallet', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser) {
+      return res.status(401).json({ error: 'غير مصرح.' });
+    }
+    const { targetUserId, platformCode, action, amountCents, reason } = req.body ?? {};
+    if (action !== 'credit' && action !== 'debit') {
+      return res.status(400).json({ error: 'نوع العملية غير صالح.' });
+    }
+    const updated = await adminAdjustUserWalletBalance({
+      targetUserId: Number.isInteger(Number(targetUserId))
+        ? Number(targetUserId)
+        : undefined,
+      platformCode: typeof platformCode === 'string' ? platformCode : undefined,
+      action,
+      amountCents: Number(amountCents),
+      reason: typeof reason === 'string' ? reason : undefined,
+    });
+    res.json({ user: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تعديل رصيد المحفظة.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Owner-only Admin Team management
+app.post('/api/admin/team/invite', requireOwner, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser) {
+      return res.status(401).json({ error: 'غير مصرح.' });
+    }
+    const { platformCode, message } = req.body ?? {};
+    if (typeof platformCode !== 'string' || !platformCode.trim()) {
+      return res.status(400).json({ error: 'يرجى إدخال معرف المستخدم (ID) في المنصة.' });
+    }
+    const invitation = await sendAdminInvitation({
+      inviterUserId: req.dbUser.id,
+      platformCode,
+      message: typeof message === 'string' ? message : undefined,
+    });
+    res.status(201).json({ invitation });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إرسال دعوة الإدارة.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.delete('/api/admin/team/invitations/:id', requireOwner, async (req, res) => {
+  try {
+    const invitationId = Number(req.params.id);
+    if (!Number.isInteger(invitationId)) {
+      return res.status(400).json({ error: 'معرف الدعوة غير صالح.' });
+    }
+    const cancelled = await cancelAdminInvitation(invitationId);
+    res.json({ invitation: cancelled });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إلغاء الدعوة.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.delete(
+  '/api/admin/team/members/:id',
+  requireOwner,
+  async (req: AuthRequest, res) => {
+    try {
+      if (!req.dbUser) {
+        return res.status(401).json({ error: 'غير مصرح.' });
+      }
+      const targetUserId = Number(req.params.id);
+      if (!Number.isInteger(targetUserId)) {
+        return res.status(400).json({ error: 'معرف العضو غير صالح.' });
+      }
+      const updated = await removeAdminMember(targetUserId, req.dbUser.id);
+      res.json({ user: updated });
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'تعذر سحب صلاحية الإدارة.';
+      res.status(400).json({ error: msg });
+    }
+  }
+);
+
+app.patch('/api/admin/support/:id', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser) {
+      return res.status(401).json({ error: 'غير مصرح.' });
+    }
+    const ticketId = Number(req.params.id);
+    const { status, adminReply } = req.body ?? {};
+    if (!Number.isInteger(ticketId) || (status !== 'replied' && status !== 'closed')) {
+      return res.status(400).json({ error: 'بيانات الرد على الشكوى غير صالحة.' });
+    }
+    const updated = await replySupportTicket({
+      ticketId,
+      actorUserId: req.dbUser.id,
+      status,
+      adminReply: typeof adminReply === 'string' ? adminReply : null,
+    });
+    res.json({ ticket: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إرسال الرد.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Authorized Coins Distributor API Management & Order Dispatch
+app.get('/api/admin/suppliers', requireAdmin, async (_req, res) => {
+  try {
+    const providers = await listSafeSupplierProviders();
+    res.json({ providers });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر جلب بيانات الموزعين.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+app.post('/api/admin/suppliers', requireAdmin, async (req, res) => {
+  try {
+    const provider = await upsertSupplierProvider(req.body ?? {});
+    res.status(201).json({ provider });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر حفظ بيانات الموزع.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.patch('/api/admin/suppliers/:id', requireAdmin, async (req, res) => {
+  try {
+    const providerId = Number(req.params.id);
+    if (!Number.isInteger(providerId)) {
+      return res.status(400).json({ error: 'معرف الموزع غير صالح.' });
+    }
+    const provider = await upsertSupplierProvider({
+      ...(req.body ?? {}),
+      id: providerId,
+    });
+    res.json({ provider });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث بيانات الموزع.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.delete('/api/admin/suppliers/:id', requireAdmin, async (req, res) => {
+  try {
+    const providerId = Number(req.params.id);
+    if (!Number.isInteger(providerId)) {
+      return res.status(400).json({ error: 'معرف الموزع غير صالح.' });
+    }
+    const provider = await deleteSupplierProvider(providerId);
+    res.json({ provider });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر حذف الموزع.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.post('/api/admin/suppliers/:id/test', requireAdmin, async (req, res) => {
+  try {
+    const providerId = Number(req.params.id);
+    if (!Number.isInteger(providerId)) {
+      return res.status(400).json({ error: 'معرف الموزع غير صالح.' });
+    }
+    const result = await testSupplierProviderBalance(providerId);
+    res.json(result);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'فشل اختبار الاتصال بالموزع.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.post('/api/admin/orders/:id/dispatch', requireAdmin, async (req, res) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId)) {
+      return res.status(400).json({ error: 'معرف الطلب غير صالح.' });
+    }
+    const order = await dispatchOrderToSupplier(orderId, { isAuto: false });
+    res.json({ order });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إرسال الطلب للموزع.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.post('/api/admin/orders/:id/sync-supplier', requireAdmin, async (req, res) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId)) {
+      return res.status(400).json({ error: 'معرف الطلب غير صالح.' });
+    }
+    const order = await syncOrderWithSupplier(orderId);
+    res.json({ order });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث حالة الطلب من الموزع.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Signed / Secret-Verified Webhook for Distributor Status Updates
+app.post('/api/webhooks/supplier', async (req, res) => {
+  try {
+    const rawBody = (req as AuthRequest & { rawBody?: string }).rawBody || '';
+    const body =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : {};
+    const order = await handleSupplierWebhook({
+      rawBody,
+      body,
+      headers: req.headers,
+    });
+    res.json({ ok: true, orderNumber: order.orderNumber, status: order.status });
+  } catch (error: unknown) {
+    const statusCode =
+      typeof (error as { statusCode?: number })?.statusCode === 'number'
+        ? (error as { statusCode: number }).statusCode
+        : 400;
+    const msg = error instanceof Error ? error.message : 'تعذر معالجة Webhook الموزع.';
+    res.status(statusCode).json({ error: msg });
+  }
+});
