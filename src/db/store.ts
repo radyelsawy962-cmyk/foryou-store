@@ -176,24 +176,62 @@ function validateReceiptDataUrl(dataUrl?: string | null): string | null {
   return normalized;
 }
 
+const CANONICAL_AUDIO_MIMES: Record<string, string> = {
+  'audio/mpeg': 'audio/mpeg',
+  'audio/mp3': 'audio/mpeg',
+  'audio/x-mpeg': 'audio/mpeg',
+  'audio/mpeg3': 'audio/mpeg',
+  'audio/x-mpeg-3': 'audio/mpeg',
+  'audio/wav': 'audio/wav',
+  'audio/x-wav': 'audio/wav',
+  'audio/wave': 'audio/wav',
+  'audio/ogg': 'audio/ogg',
+  'audio/x-ogg': 'audio/ogg',
+  'application/ogg': 'audio/ogg',
+  'audio/opus': 'audio/ogg',
+  'audio/webm': 'audio/webm',
+  'audio/mp4': 'audio/mp4',
+  'audio/m4a': 'audio/mp4',
+  'audio/x-m4a': 'audio/mp4',
+  'audio/mp4a-latm': 'audio/mp4',
+  'audio/aac': 'audio/aac',
+  'audio/x-aac': 'audio/aac',
+  'audio/aacp': 'audio/aac',
+  'audio/flac': 'audio/flac',
+  'audio/x-flac': 'audio/flac',
+  'audio/amr': 'audio/amr',
+  'audio/3gpp': 'audio/3gpp',
+};
+
 function validateAudioDataUrl(dataUrl?: string | null): string | null {
   if (!dataUrl) return null;
-  const trimmed = dataUrl.trim();
-  if (!trimmed) return null;
+  const normalized = dataUrl.trim().replace(/\s+/g, '');
+  if (!normalized) return null;
 
-  if (trimmed.length > 8_200_000) {
-    throw new Error('حجم الملف الصوتي يتجاوز الحد المسموح (6 ميجابايت).');
+  if (normalized.length > 6_200_000) {
+    throw new Error('حجم الملف الصوتي يتجاوز الحد المسموح (4.2 ميجابايت).');
   }
 
-  const validAudio =
-    /^data:audio\/(mpeg|mp3|wav|x-wav|ogg|webm|mp4|aac|x-m4a);base64,[A-Za-z0-9+/=]+$/.test(
-      trimmed
+  const match = normalized.match(
+    /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*;base64,([A-Za-z0-9+/=]+)$/i
+  );
+  if (!match) {
+    throw new Error(
+      'صيغة الملف الصوتي غير مدعومة. المسموح: MP3 أو M4A أو WAV أو OGG أو AAC.'
     );
-  if (!validAudio) {
-    throw new Error('صيغة الملف الصوتي غير مدعومة. المسموح: MP3 أو WAV أو OGG أو M4A.');
   }
 
-  return trimmed;
+  const rawMime = match[1].toLowerCase();
+  const canonicalMime =
+    CANONICAL_AUDIO_MIMES[rawMime] ||
+    (rawMime.startsWith('audio/') ? rawMime : '');
+  if (!canonicalMime) {
+    throw new Error(
+      'صيغة الملف الصوتي غير مدعومة. المسموح: MP3 أو M4A أو WAV أو OGG أو AAC.'
+    );
+  }
+
+  return `data:${canonicalMime};base64,${match[2]}`;
 }
 
 function validateAudioExternalUrl(raw?: string | null): string | null {
@@ -265,12 +303,18 @@ export async function getCustomMusicAudioPayload() {
     .limit(1);
 
   if (!row?.musicFileData) return null;
-  const match = row.musicFileData.match(
-    /^data:(audio\/(?:mpeg|mp3|wav|x-wav|ogg|webm|mp4|aac|x-m4a));base64,([A-Za-z0-9+/=]+)$/
+  const normalized = row.musicFileData.trim().replace(/\s+/g, '');
+  const match = normalized.match(
+    /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*;base64,([A-Za-z0-9+/=]+)$/i
   );
   if (!match) return null;
 
-  const mimeType = match[1] === 'audio/mp3' ? 'audio/mpeg' : match[1];
+  const rawMime = match[1].toLowerCase();
+  const mimeType =
+    CANONICAL_AUDIO_MIMES[rawMime] ||
+    (rawMime.startsWith('audio/') ? rawMime : null);
+  if (!mimeType) return null;
+
   const buffer = Buffer.from(match[2], 'base64');
   return { mimeType, buffer };
 }

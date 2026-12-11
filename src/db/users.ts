@@ -271,7 +271,7 @@ export async function registerLocalUser(input: {
     const setupCode = (input.ownerSetupCode || '').trim();
     if (!setupCode || !verifyOwnerSetupSecret(setupCode)) {
       throw new AuthActionError(
-        'لتفعيل حساب المالك لأول مرة عبر البريد وكلمة المرور، أدخل كلمة مرور قاعدة البيانات (SQL_PASSWORD أو ADMIN_PASSWORD) في خانة رمز تفعيل المالك.',
+        'لتفعيل حساب الإدارة لأول مرة عبر البريد وكلمة المرور، يرجى إدخال رمز التحقق الخاص بالمالك.',
         403,
         true
       );

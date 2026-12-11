@@ -247,15 +247,29 @@ async function ensureSchemaTables(): Promise<void> {
     has_settings: string | null;
     has_suppliers: string | null;
     has_password_col: string | null;
+    has_music_data_col: string | null;
   }>(
     `SELECT to_regclass('public.store_settings') AS has_settings,
             to_regclass('public.supplier_providers') AS has_suppliers,
-            (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'password_hash' LIMIT 1) AS has_password_col`
+            (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'password_hash' LIMIT 1) AS has_password_col,
+            (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'store_settings' AND column_name = 'music_file_data' LIMIT 1) AS has_music_data_col`
   );
   const row = check.rows[0];
   if (row?.has_settings && row?.has_suppliers) {
     if (!row.has_password_col) {
       await pool.query(`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "password_hash" text;`);
+    }
+    if (!row.has_music_data_col) {
+      await pool.query(`
+        ALTER TABLE "store_settings"
+          ADD COLUMN IF NOT EXISTS "music_mode" text DEFAULT 'preset' NOT NULL,
+          ADD COLUMN IF NOT EXISTS "music_preset" text DEFAULT 'warm_piano' NOT NULL,
+          ADD COLUMN IF NOT EXISTS "music_url" text,
+          ADD COLUMN IF NOT EXISTS "music_file_data" text,
+          ADD COLUMN IF NOT EXISTS "music_file_name" text,
+          ADD COLUMN IF NOT EXISTS "music_volume" integer DEFAULT 35 NOT NULL,
+          ADD COLUMN IF NOT EXISTS "falling_gems_enabled" boolean DEFAULT true NOT NULL;
+      `);
     }
     return;
   }

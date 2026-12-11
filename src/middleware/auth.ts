@@ -68,8 +68,7 @@ export const requireAuth = async (
     } catch (error) {
       console.error('Database error while fetching local session user:', error);
       return res.status(500).json({
-        error:
-          'تعذر الاتصال بقاعدة البيانات. تأكد من إعدادات Supabase في متغيرات البيئة.',
+        error: 'تعذر الاتصال بالخادم حالياً. يرجى المحاولة مرة أخرى بعد قليل.',
       });
     }
   }
@@ -94,8 +93,7 @@ export const requireAuth = async (
   } catch (error) {
     console.error('Database error while syncing user profile:', error);
     return res.status(500).json({
-      error:
-        'تعذر حفظ بيانات الحساب في قاعدة البيانات. تأكد من إعدادات Supabase في متغيرات البيئة (SQL_HOST / SQL_USER / SQL_PASSWORD / SQL_SSL).',
+      error: 'تعذر حفظ بيانات الحساب حالياً. يرجى المحاولة مرة أخرى بعد قليل.',
     });
   }
 };

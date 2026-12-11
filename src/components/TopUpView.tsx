@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   Check,
@@ -302,19 +303,19 @@ export function TopUpView({
     }
   };
 
-  return (
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={`شحن ${app.name}`}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#04050B]/80 backdrop-blur-md overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-5 bg-[#04050B]/85 backdrop-blur-md overflow-y-auto"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onBack();
         }
       }}
     >
-      <div className="relative w-full max-w-lg my-auto">
+      <div className="relative w-full max-w-lg my-auto py-1">
         {/* Ambient Volumetric Backlight Orbs */}
         <div
           aria-hidden="true"
@@ -921,4 +922,10 @@ export function TopUpView({
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') {
+    return modalContent;
+  }
+
+  return createPortal(modalContent, document.body);
 }

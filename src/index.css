@@ -315,7 +315,7 @@
   }
   100% {
     opacity: 1;
-    transform: perspective(1200px) translateY(0) scale(1) rotateX(0deg);
+    transform: none;
   }
 }
 
@@ -331,8 +331,7 @@
 }
 
 .page-enter {
-  will-change: transform, opacity;
-  animation: pageTransitionTurnFade 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: pageTransitionTurnFade 0.28s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .modal-pop {

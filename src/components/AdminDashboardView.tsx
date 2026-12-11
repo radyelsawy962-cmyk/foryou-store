@@ -339,6 +339,10 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
       'عذراً، جاري تحديث المنصة حالياً لإضافة مزايا وتحسينات جديدة. سنعود للعمل خلال دقائق.',
   });
   const [pendingMusicFileData, setPendingMusicFileData] = useState<string | null>(null);
+  const [musicNotice, setMusicNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
 
   const notify = (msg: string) => {
@@ -1756,10 +1760,13 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
 
   const handleAudioFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setError(null);
-    const file = e.target.files?.[0];
+    setMusicNotice(null);
+    const inputEl = e.target;
+    const file = inputEl.files?.[0];
     if (!file) return;
     try {
       const { dataUrl, fileName } = await readAudioFileAsDataUrl(file);
+      inputEl.value = '';
       setPendingMusicFileData(dataUrl);
       setSettingsDraft((prev) => ({
         ...prev,
@@ -1767,15 +1774,63 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
         musicFileName: fileName,
         hasCustomMusicFile: true,
       }));
-      notify(`تم تجهيز الملف الصوتي (${fileName}) — اضغط «حفظ إعدادات الموسيقى والصوت» لتفعيله.`);
+      ambientMusic.applySettings({
+        musicMode: 'custom_file',
+        musicPreset: settingsDraft.musicPreset,
+        musicUrl: null,
+        hasCustomMusicFile: true,
+        previewDataUrl: dataUrl,
+        musicVolume: settingsDraft.musicVolume,
+      });
+      const playRes = await ambientMusic.play();
+      const msg = playRes.ok
+        ? `تم تجهيز وتشغيل الملف الصوتي (${fileName}) — اضغط «حفظ إعدادات الموسيقى والصوت» لتثبيته لجميع الزوار.`
+        : `تم تجهيز الملف الصوتي (${fileName}) — اضغط «تجربة الصوت» أو «حفظ إعدادات الموسيقى والصوت».`;
+      setMusicNotice({ type: 'success', text: msg });
+      notify(msg);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'تعذر قراءة الملف الصوتي.');
+      inputEl.value = '';
+      const msg = err instanceof Error ? err.message : 'تعذر قراءة الملف الصوتي.';
+      setError(msg);
+      setMusicNotice({ type: 'error', text: msg });
+    }
+  };
+
+  const handlePreviewCurrentAudio = async () => {
+    setMusicNotice(null);
+    if (settingsDraft.musicMode === 'custom_url' && !settingsDraft.musicUrl.trim()) {
+      setMusicNotice({ type: 'error', text: 'يرجى إدخال رابط صوتي أولاً.' });
+      return;
+    }
+    if (
+      settingsDraft.musicMode === 'custom_file' &&
+      !pendingMusicFileData &&
+      !settingsDraft.hasCustomMusicFile
+    ) {
+      setMusicNotice({ type: 'error', text: 'يرجى اختيار ملف صوتي من جهازك أولاً.' });
+      return;
+    }
+    ambientMusic.applySettings({
+      musicMode: settingsDraft.musicMode,
+      musicPreset: settingsDraft.musicPreset,
+      musicUrl: settingsDraft.musicUrl.trim() || null,
+      hasCustomMusicFile: settingsDraft.hasCustomMusicFile || Boolean(pendingMusicFileData),
+      previewDataUrl: pendingMusicFileData,
+      musicVolume: settingsDraft.musicVolume,
+      updatedAt: overviewSettings?.updatedAt,
+    });
+    const res = await ambientMusic.play();
+    if (!res.ok && res.error) {
+      setMusicNotice({ type: 'error', text: res.error });
+    } else if (res.ok) {
+      setMusicNotice({ type: 'success', text: 'يتم الآن تشغيل الصوت بنجاح.' });
     }
   };
 
   const handleDeleteMusicCompletely = async () => {
     setSavingSettings(true);
     setError(null);
+    setMusicNotice(null);
     try {
       const token = await getToken();
       if (!token) return;
@@ -1787,15 +1842,30 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
         },
         body: JSON.stringify({ clearMusic: true }),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: { error?: string } = {};
+      try {
+        data = rawText ? (JSON.parse(rawText) as { error?: string }) : {};
+      } catch {
+        data = {};
+      }
       if (!res.ok) {
-        setError(data.error || 'تعذر حذف الموسيقى.');
+        const msg = data.error || 'تعذر حذف الموسيقى.';
+        setError(msg);
+        setMusicNotice({ type: 'error', text: msg });
         return;
       }
       setPendingMusicFileData(null);
+      ambientMusic.pause();
       await fetchOverview();
       onCatalogUpdated();
-      notify('تم حذف الموسيقى وإيقافها نهائياً من المنصة.');
+      const okMsg = 'تم حذف الموسيقى وإيقافها نهائياً من المنصة.';
+      setMusicNotice({ type: 'success', text: okMsg });
+      notify(okMsg);
+    } catch {
+      const msg = 'حدث خطأ أثناء الاتصال بالخادم.';
+      setError(msg);
+      setMusicNotice({ type: 'error', text: msg });
     } finally {
       setSavingSettings(false);
     }
@@ -1839,8 +1909,28 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
 
   const handleSaveMusicSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSavingSettings(true);
     setError(null);
+    setMusicNotice(null);
+
+    if (
+      settingsDraft.musicMode === 'custom_file' &&
+      !pendingMusicFileData &&
+      !settingsDraft.hasCustomMusicFile
+    ) {
+      const msg = 'يرجى اختيار ملف صوتي من جهازك قبل الحفظ.';
+      setError(msg);
+      setMusicNotice({ type: 'error', text: msg });
+      return;
+    }
+
+    if (settingsDraft.musicMode === 'custom_url' && !settingsDraft.musicUrl.trim()) {
+      const msg = 'يرجى إدخال رابط الملف الصوتي المباشر قبل الحفظ.';
+      setError(msg);
+      setMusicNotice({ type: 'error', text: msg });
+      return;
+    }
+
+    setSavingSettings(true);
     try {
       const token = await getToken();
       if (!token) return;
@@ -1864,15 +1954,53 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
         },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: { error?: string; settings?: StoreSettings } = {};
+      try {
+        data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+      } catch {
+        data = {};
+      }
+
       if (!res.ok) {
-        setError(data.error || 'تعذر حفظ إعدادات الموسيقى.');
+        const msg =
+          res.status === 413
+            ? 'حجم الملف الصوتي أكبر من الحد المسموح للرفع. يرجى اختيار ملف أصغر من 4.2 ميجابايت.'
+            : data.error || 'تعذر حفظ إعدادات الموسيقى.';
+        setError(msg);
+        setMusicNotice({ type: 'error', text: msg });
         return;
       }
+
       setPendingMusicFileData(null);
       await fetchOverview();
       onCatalogUpdated();
-      notify('تم حفظ إعدادات الموسيقى والصوت والمؤثرات بنجاح.');
+
+      if (data.settings) {
+        ambientMusic.applySettings({
+          musicMode: data.settings.musicMode ?? settingsDraft.musicMode,
+          musicPreset: data.settings.musicPreset ?? settingsDraft.musicPreset,
+          musicUrl: data.settings.musicUrl ?? null,
+          hasCustomMusicFile: Boolean(data.settings.hasCustomMusicFile),
+          previewDataUrl: null,
+          musicVolume:
+            typeof data.settings.musicVolume === 'number'
+              ? data.settings.musicVolume
+              : settingsDraft.musicVolume,
+          updatedAt: data.settings.updatedAt,
+        });
+        if (data.settings.musicMode !== 'none') {
+          void ambientMusic.play();
+        }
+      }
+
+      const okMsg = 'تم حفظ إعدادات الموسيقى والصوت والمؤثرات بنجاح.';
+      setMusicNotice({ type: 'success', text: okMsg });
+      notify(okMsg);
+    } catch {
+      const msg = 'تعذر رفع وحفظ الملف الصوتي. تأكد أن حجم الملف أقل من 4.2 ميجابايت ثم أعد المحاولة.';
+      setError(msg);
+      setMusicNotice({ type: 'error', text: msg });
     } finally {
       setSavingSettings(false);
     }
@@ -4839,13 +4967,24 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
                         <span>رفع ملف صوتي (MP3 / WAV / M4A)</span>
                         <input
                           type="file"
-                          accept="audio/mpeg,audio/mp3,audio/wav,audio/ogg,audio/mp4,audio/aac,audio/webm"
+                          accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.webm,.flac"
                           onChange={(e) => {
                             void handleAudioFileSelected(e);
                           }}
                           className="sr-only"
                         />
                       </label>
+                      {(pendingMusicFileData || settingsDraft.hasCustomMusicFile) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handlePreviewCurrentAudio();
+                          }}
+                          className="px-3.5 py-2.5 rounded-xl bg-[#FACC15]/15 hover:bg-[#FACC15]/25 border border-[#FACC15]/45 text-xs font-semibold text-[#FACC15] cursor-pointer shrink-0"
+                        >
+                          تجربة الصوت
+                        </button>
+                      )}
                     </div>
                     {(settingsDraft.musicFileName || settingsDraft.hasCustomMusicFile) && (
                       <p className="text-xs text-emerald-300 font-medium">
@@ -4853,29 +4992,40 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
                       </p>
                     )}
                     <p className="text-[11px] text-slate-400">
-                      الحد الأقصى لحجم الملف الصوتي 5.8 ميجابايت.
+                      الحد الأقصى لحجم الملف الصوتي 4.2 ميجابايت (MP3 / M4A / WAV / OGG / AAC).
                     </p>
                   </div>
                 )}
 
                 {settingsDraft.musicMode === 'custom_url' && (
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <label className="block text-xs text-slate-400">
                       رابط الملف الصوتي المباشر (MP3/OGG)
                     </label>
-                    <input
-                      type="url"
-                      dir="ltr"
-                      value={settingsDraft.musicUrl}
-                      onChange={(e) =>
-                        setSettingsDraft((prev) => ({
-                          ...prev,
-                          musicUrl: e.target.value,
-                        }))
-                      }
-                      placeholder="https://example.com/music.mp3"
-                      className="w-full h-10 px-3 rounded-lg bg-[#12121F] border border-white/15 text-white font-mono-tabular text-xs"
-                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="url"
+                        dir="ltr"
+                        value={settingsDraft.musicUrl}
+                        onChange={(e) =>
+                          setSettingsDraft((prev) => ({
+                            ...prev,
+                            musicUrl: e.target.value,
+                          }))
+                        }
+                        placeholder="https://example.com/music.mp3"
+                        className="flex-1 h-10 px-3 rounded-lg bg-[#12121F] border border-white/15 text-white font-mono-tabular text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handlePreviewCurrentAudio();
+                        }}
+                        className="px-3.5 h-10 rounded-lg bg-[#8B5CF6]/25 hover:bg-[#8B5CF6]/40 border border-[#8B5CF6]/50 text-xs font-semibold text-white cursor-pointer shrink-0"
+                      >
+                        تجربة
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -4903,8 +5053,11 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
                         musicMode: settingsDraft.musicMode,
                         musicPreset: settingsDraft.musicPreset,
                         musicUrl: settingsDraft.musicUrl || null,
-                        hasCustomMusicFile: settingsDraft.hasCustomMusicFile,
+                        hasCustomMusicFile:
+                          settingsDraft.hasCustomMusicFile || Boolean(pendingMusicFileData),
+                        previewDataUrl: pendingMusicFileData,
                         musicVolume: vol,
+                        updatedAt: overviewSettings?.updatedAt,
                       });
                     }}
                     className="w-full accent-[#FACC15] cursor-pointer"
@@ -4943,11 +5096,31 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
               </div>
             </div>
 
+            {musicNotice && (
+              <div
+                role="status"
+                className={`rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-2 ${
+                  musicNotice.type === 'error'
+                    ? 'bg-rose-500/15 border-rose-500/35 text-rose-200'
+                    : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200'
+                }`}
+              >
+                <span>{musicNotice.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setMusicNotice(null)}
+                  className="p-1 rounded-lg hover:bg-white/10 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="submit"
                 disabled={savingSettings}
-                className="shimmer-btn inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-l from-[#7C3AED] to-[#9333EA] text-white font-semibold text-sm cursor-pointer"
+                className="shimmer-btn inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-l from-[#7C3AED] to-[#9333EA] text-white font-semibold text-sm cursor-pointer disabled:opacity-60"
               >
                 <Save className="w-4 h-4" />
                 <span>{savingSettings ? 'جاري الحفظ...' : 'حفظ إعدادات الموسيقى والصوت'}</span>

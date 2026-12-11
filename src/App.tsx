@@ -52,24 +52,14 @@ function parseAdminTabParam(value: string | null): AdminTab {
 
 function AuthErrorBanner({
   authError,
-  unauthorizedDomain,
   isInAppBrowser,
   onClose,
 }: {
   authError: string;
-  unauthorizedDomain: string | null;
   isInAppBrowser: boolean;
   onClose: () => void;
 }) {
-  const [copiedDomain, setCopiedDomain] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
-
-  const handleCopyDomain = () => {
-    if (!unauthorizedDomain) return;
-    void navigator.clipboard.writeText(unauthorizedDomain);
-    setCopiedDomain(true);
-    setTimeout(() => setCopiedDomain(false), 2000);
-  };
 
   const handleCopyStoreUrl = () => {
     if (typeof window === 'undefined') return;
@@ -99,7 +89,7 @@ function AuthErrorBanner({
         {isInAppBrowser && (
           <div className="rounded-xl bg-black/35 border border-amber-400/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <p className="text-amber-200">
-              افتح الرابط في متصفح <span className="font-bold text-white">Google Chrome</span> لإتمام تسجيل الدخول بأمان.
+              افتح الرابط في متصفح <span className="font-bold text-white">Google Chrome</span> لتجربة أفضل.
             </p>
             <button
               type="button"
@@ -108,31 +98,6 @@ function AuthErrorBanner({
             >
               {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copiedUrl ? 'تم نسخ الرابط' : 'نسخ رابط المتجر'}</span>
-            </button>
-          </div>
-        )}
-
-        {unauthorizedDomain && (
-          <div className="rounded-xl bg-black/35 border border-rose-400/25 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="space-y-0.5">
-              <p className="text-rose-200/90">
-                في <span className="font-bold text-white">Firebase Console</span> افتح:{' '}
-                <span dir="ltr" className="font-mono text-amber-300">
-                  Authentication → Settings → Authorized domains
-                </span>
-                {' '}وأضف:
-              </p>
-              <p dir="ltr" className="font-mono font-bold text-[#FACC15]">
-                {unauthorizedDomain}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleCopyDomain}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FACC15] text-[#07070D] font-bold text-xs cursor-pointer shrink-0"
-            >
-              {copiedDomain ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedDomain ? 'تم النسخ' : 'نسخ النطاق'}</span>
             </button>
           </div>
         )}
@@ -146,7 +111,6 @@ function StorefrontShell() {
     firebaseUser,
     profile,
     authError,
-    unauthorizedDomain,
     isInAppBrowser,
     clearAuthError,
     openAuthModal,
@@ -274,6 +238,11 @@ function StorefrontShell() {
     const outSearch = outParams.toString();
     const fullUrl = outSearch ? `${cleanPath}?${outSearch}` : cleanPath;
 
+    const prevPathname = window.location.pathname || '/';
+    const switchingInsideApps =
+      (prevPathname === '/apps' && cleanPath.startsWith('/app/')) ||
+      (prevPathname.startsWith('/app/') && cleanPath === '/apps');
+
     window.history.pushState({}, '', fullUrl);
     setPathname(cleanPath);
     if (resolvedOrder) {
@@ -284,7 +253,9 @@ function StorefrontShell() {
     if (cleanPath === '/admin') {
       setAdminTabSeed(parseAdminTabParam(searchTab));
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!switchingInsideApps) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }, []);
 
   const handleQuickSearch = useCallback(() => {
@@ -301,8 +272,9 @@ function StorefrontShell() {
 
   const selectedApp = useMemo(() => {
     if (!pathname.startsWith('/app/')) return null;
-    const slug = decodeURIComponent(pathname.replace('/app/', '').split('/')[0] || '');
-    return apps.find((a) => a.slug === slug) ?? null;
+    const rawSlug = pathname.slice('/app/'.length).split('/')[0] || '';
+    const slug = decodeURIComponent(rawSlug).trim().toLowerCase();
+    return apps.find((a) => a.slug.trim().toLowerCase() === slug) ?? null;
   }, [apps, pathname]);
 
   const renderPage = () => {
@@ -575,7 +547,6 @@ function StorefrontShell() {
                 {authError && (
                   <AuthErrorBanner
                     authError={authError}
-                    unauthorizedDomain={unauthorizedDomain}
                     isInAppBrowser={isInAppBrowser}
                     onClose={clearAuthError}
                   />
@@ -593,7 +564,6 @@ function StorefrontShell() {
               {authError && (
                 <AuthErrorBanner
                   authError={authError}
-                  unauthorizedDomain={unauthorizedDomain}
                   isInAppBrowser={isInAppBrowser}
                   onClose={clearAuthError}
                 />
@@ -686,7 +656,10 @@ function StorefrontShell() {
                 </div>
               )}
 
-              <div key={pathname} className="page-enter flex-1 flex flex-col w-full min-w-0">
+              <div
+                key={pathname.startsWith('/app/') ? '/apps' : pathname}
+                className="page-enter flex-1 flex flex-col w-full min-w-0"
+              >
                 {renderPage()}
               </div>
               {pathname !== '/' && (

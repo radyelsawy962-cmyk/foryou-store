@@ -1,7 +1,9 @@
 import serverless from 'serverless-http';
 import { app } from '../../src/serverApp.ts';
 
-const baseHandler = serverless(app);
+const baseHandler = serverless(app, {
+  binary: ['audio/*', 'image/*', 'video/*', 'application/octet-stream'],
+});
 
 function normalizeApiPath(rawPath: string | undefined): string {
   const path = rawPath || '/api/health';

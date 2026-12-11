@@ -5,6 +5,7 @@ export interface MusicConfigSnapshot {
   musicPreset: MusicPreset;
   musicUrl: string | null;
   hasCustomMusicFile: boolean;
+  previewDataUrl?: string | null;
   musicVolume: number;
   updatedAt?: string;
 }
@@ -63,29 +64,79 @@ const PRESET_CHORDS: Record<
   },
 };
 
+const AUDIO_EXT_TO_MIME: Record<string, string> = {
+  mp3: 'audio/mpeg',
+  mpeg: 'audio/mpeg',
+  mpga: 'audio/mpeg',
+  wav: 'audio/wav',
+  wave: 'audio/wav',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/ogg',
+  webm: 'audio/webm',
+  weba: 'audio/webm',
+  m4a: 'audio/mp4',
+  mp4: 'audio/mp4',
+  m4b: 'audio/mp4',
+  aac: 'audio/aac',
+  flac: 'audio/flac',
+  amr: 'audio/amr',
+  '3gp': 'audio/3gpp',
+};
+
+const AUDIO_MIME_CANONICAL: Record<string, string> = {
+  'audio/mpeg': 'audio/mpeg',
+  'audio/mp3': 'audio/mpeg',
+  'audio/x-mpeg': 'audio/mpeg',
+  'audio/mpeg3': 'audio/mpeg',
+  'audio/x-mpeg-3': 'audio/mpeg',
+  'audio/wav': 'audio/wav',
+  'audio/x-wav': 'audio/wav',
+  'audio/wave': 'audio/wav',
+  'audio/ogg': 'audio/ogg',
+  'audio/x-ogg': 'audio/ogg',
+  'application/ogg': 'audio/ogg',
+  'audio/opus': 'audio/ogg',
+  'audio/webm': 'audio/webm',
+  'video/webm': 'audio/webm',
+  'audio/mp4': 'audio/mp4',
+  'video/mp4': 'audio/mp4',
+  'audio/m4a': 'audio/mp4',
+  'audio/x-m4a': 'audio/mp4',
+  'audio/mp4a-latm': 'audio/mp4',
+  'audio/aac': 'audio/aac',
+  'audio/x-aac': 'audio/aac',
+  'audio/aacp': 'audio/aac',
+  'audio/flac': 'audio/flac',
+  'audio/x-flac': 'audio/flac',
+  'audio/amr': 'audio/amr',
+  'audio/3gpp': 'audio/3gpp',
+};
+
 export async function readAudioFileAsDataUrl(file: File): Promise<{
   dataUrl: string;
   fileName: string;
 }> {
-  const allowed = [
-    'audio/mpeg',
-    'audio/mp3',
-    'audio/wav',
-    'audio/x-wav',
-    'audio/ogg',
-    'audio/webm',
-    'audio/mp4',
-    'audio/aac',
-    'audio/x-m4a',
-  ];
-  if (!allowed.includes(file.type)) {
-    throw new Error('صيغة الملف غير مدعومة. يرجى اختيار ملف MP3 أو WAV أو OGG أو M4A.');
+  const baseMime = (file.type || '').split(';')[0].trim().toLowerCase();
+  const ext = (file.name.split('.').pop() || '').trim().toLowerCase();
+  const canonicalMime =
+    AUDIO_MIME_CANONICAL[baseMime] ||
+    (baseMime.startsWith('audio/') ? baseMime : '') ||
+    AUDIO_EXT_TO_MIME[ext] ||
+    '';
+
+  if (!canonicalMime) {
+    throw new Error(
+      'صيغة الملف غير مدعومة. يرجى اختيار ملف صوتي (MP3 أو M4A أو WAV أو OGG أو AAC).'
+    );
   }
-  if (file.size > 5.8 * 1024 * 1024) {
-    throw new Error('حجم الملف الصوتي يجب ألا يتجاوز 5.8 ميجابايت.');
+  if (file.size > 4.2 * 1024 * 1024) {
+    throw new Error(
+      'حجم الملف الصوتي كبير جداً (الحد الأقصى 4.2 ميجابايت لضمان الرفع والتشغيل السريع).'
+    );
   }
 
-  const dataUrl = await new Promise<string>((resolve, reject) => {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -98,7 +149,19 @@ export async function readAudioFileAsDataUrl(file: File): Promise<{
     reader.readAsDataURL(file);
   });
 
-  return { dataUrl, fileName: file.name };
+  const commaIdx = rawDataUrl.indexOf(',');
+  if (commaIdx === -1) {
+    throw new Error('تعذر ترميز الملف الصوتي.');
+  }
+  const base64Body = rawDataUrl.slice(commaIdx + 1).replace(/\s+/g, '');
+  if (!base64Body) {
+    throw new Error('الملف الصوتي فارغ.');
+  }
+
+  return {
+    dataUrl: `data:${canonicalMime};base64,${base64Body}`,
+    fileName: file.name,
+  };
 }
 
 class StoreMusicController {
@@ -164,9 +227,14 @@ class StoreMusicController {
   }
 
   private resolveExternalSrc(): string | null {
-    if (this.config.musicMode === 'custom_file' && this.config.hasCustomMusicFile) {
-      const cacheBust = encodeURIComponent(this.config.updatedAt || '1');
-      return `/api/storefront/music?v=${cacheBust}`;
+    if (this.config.musicMode === 'custom_file') {
+      if (this.config.previewDataUrl) {
+        return this.config.previewDataUrl;
+      }
+      if (this.config.hasCustomMusicFile) {
+        const cacheBust = encodeURIComponent(this.config.updatedAt || '1');
+        return `/api/storefront/music?v=${cacheBust}`;
+      }
     }
     if (this.config.musicMode === 'custom_url' && this.config.musicUrl) {
       return this.config.musicUrl;
@@ -414,13 +482,13 @@ class StoreMusicController {
     }
   }
 
-  async play() {
+  async play(): Promise<{ ok: boolean; error?: string }> {
     if (this.config.musicMode === 'none') {
       this.stopWebAudio();
       this.stopAudioElement();
       this.isPlaying = false;
       this.emit();
-      return;
+      return { ok: false, error: 'الموسيقى معطلة حالياً.' };
     }
 
     this.isMuted = false;
@@ -433,15 +501,34 @@ class StoreMusicController {
     const vol = this.getNormalizedVolume();
     const externalSrc = this.resolveExternalSrc();
 
+    if (this.config.musicMode === 'custom_file' && !externalSrc) {
+      this.stopWebAudio();
+      this.stopAudioElement();
+      this.isPlaying = false;
+      this.emit();
+      return { ok: false, error: 'يرجى اختيار ملف صوتي من جهازك أولاً.' };
+    }
+
+    if (this.config.musicMode === 'custom_url' && !externalSrc) {
+      this.stopWebAudio();
+      this.stopAudioElement();
+      this.isPlaying = false;
+      this.emit();
+      return { ok: false, error: 'يرجى إدخال رابط صوتي مباشر أولاً.' };
+    }
+
     if (externalSrc) {
       this.stopWebAudio();
       if (!this.audioEl) {
         this.audioEl = new Audio();
         this.audioEl.loop = true;
+        this.audioEl.preload = 'auto';
       }
       if (this.activeAudioSrc !== externalSrc) {
+        this.audioEl.pause();
         this.audioEl.src = externalSrc;
         this.activeAudioSrc = externalSrc;
+        this.audioEl.load();
       }
       this.audioEl.volume = vol;
 
@@ -449,18 +536,29 @@ class StoreMusicController {
         await this.audioEl.play();
         this.isPlaying = true;
         this.emit();
-      } catch {
+        return { ok: true };
+      } catch (err: unknown) {
         this.isPlaying = false;
         this.bindAutoStartOnFirstGesture();
         this.emit();
+        const errName = err instanceof DOMException ? err.name : '';
+        if (errName === 'NotAllowedError') {
+          return { ok: false, error: 'اضغط مرة أخرى لتشغيل الصوت في المتصفح.' };
+        }
+        return {
+          ok: false,
+          error:
+            'تعذر تشغيل الملف الصوتي في هذا المتصفح. تأكد أن الملف بصيغة MP3 أو M4A أو WAV صالحة.',
+        };
       }
-      return;
     }
 
     // Preset Web Audio mode
     this.stopAudioElement();
     const ctx = this.ensureWebAudio();
-    if (!ctx || !this.masterGain) return;
+    if (!ctx || !this.masterGain) {
+      return { ok: false, error: 'المتصفح لا يدعم تشغيل النغمات المدمجة.' };
+    }
 
     try {
       if (ctx.state === 'suspended') {
@@ -478,10 +576,12 @@ class StoreMusicController {
       this.isPlaying = true;
       this.startWebAudioScheduler();
       this.emit();
+      return { ok: true };
     } else {
       this.isPlaying = false;
       this.bindAutoStartOnFirstGesture();
       this.emit();
+      return { ok: false, error: 'اضغط مرة أخرى لتشغيل النغمة.' };
     }
   }
 

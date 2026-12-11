@@ -210,7 +210,7 @@ export function AuthFormPanel({
               <span>تفعيل حساب المالك لأول مرة</span>
             </div>
             <p className="text-[11px] text-amber-100/90 leading-relaxed">
-              لحماية صلاحيات الإدارة، أدخل كلمة مرور قاعدة البيانات (SQL_PASSWORD) أو (ADMIN_PASSWORD) الموجودة في إعدادات Netlify.
+              لحماية صلاحيات الإدارة، يرجى إدخال رمز التحقق الخاص بمالك المنصة.
             </p>
             <input
               type="password"
@@ -218,7 +218,7 @@ export function AuthFormPanel({
               dir="ltr"
               value={ownerSetupCode}
               onChange={(e) => setOwnerSetupCode(e.target.value)}
-              placeholder="كلمة مرور قاعدة البيانات / المالك"
+              placeholder="رمز تفعيل المالك"
               className="w-full h-10 px-3 rounded-lg bg-[#080912] border border-amber-400/40 text-white text-xs text-right focus:outline-none focus:border-[#FACC15]"
             />
           </div>

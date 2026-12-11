@@ -30,7 +30,6 @@ interface AuthContextValue {
   loading: boolean;
   signingIn: boolean;
   authError: string | null;
-  unauthorizedDomain: string | null;
   isInAppBrowser: boolean;
   authModalOpen: boolean;
   openAuthModal: () => void;
@@ -79,11 +78,6 @@ function setStoredLocalToken(token: string | null): void {
   }
 }
 
-function getCurrentHostname(): string {
-  if (typeof window === 'undefined') return '';
-  return window.location.hostname || window.location.host || '';
-}
-
 function detectSocialInAppBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
@@ -92,10 +86,7 @@ function detectSocialInAppBrowser(): boolean {
   );
 }
 
-function mapFirebaseAuthError(error: unknown): {
-  message: string | null;
-  unauthorizedDomain: string | null;
-} {
+function mapFirebaseAuthError(error: unknown): string | null {
   const errObj = error as { code?: string; message?: string } | null;
   const code = errObj?.code || '';
 
@@ -103,33 +94,19 @@ function mapFirebaseAuthError(error: unknown): {
     code === 'auth/popup-closed-by-user' ||
     code === 'auth/cancelled-popup-request'
   ) {
-    return { message: null, unauthorizedDomain: null };
+    return null;
   }
 
   if (code === 'auth/unauthorized-domain') {
-    const host = getCurrentHostname();
-    return {
-      unauthorizedDomain: host || null,
-      message: host
-        ? `نطاق الموقع (${host}) غير مضاف للدخول عبر Google في Firebase. يمكنك تسجيل الدخول فوراً بالبريد الإلكتروني وكلمة المرور أعلاه، أو إضافة النطاق في لوحة Firebase.`
-        : 'نطاق الموقع الحالي غير مصرح به للدخول عبر Google. يمكنك الدخول فوراً بالبريد وكلمة المرور.',
-    };
+    return 'تسجيل الدخول عبر Google غير متاح من هذا الرابط حالياً. يمكنك تسجيل الدخول أو إنشاء حساب بالبريد الإلكتروني وكلمة المرور بكل سهولة.';
   }
 
   if (code === 'auth/operation-not-allowed') {
-    return {
-      unauthorizedDomain: null,
-      message:
-        'تسجيل الدخول عبر Google غير مفعل في مشروع Firebase. يمكنك الدخول مباشرة بالبريد وكلمة المرور.',
-    };
+    return 'تسجيل الدخول عبر Google غير متاح حالياً. يمكنك الدخول مباشرة بالبريد وكلمة المرور.';
   }
 
   if (code === 'auth/network-request-failed') {
-    return {
-      unauthorizedDomain: null,
-      message:
-        'تعذر الاتصال بخدمة Google لتسجيل الدخول. تحقق من اتصالك بالإنترنت أو ادخل بالبريد وكلمة المرور.',
-    };
+    return 'تعذر الاتصال بخدمة Google لتسجيل الدخول. تحقق من اتصالك بالإنترنت أو ادخل بالبريد وكلمة المرور.';
   }
 
   if (
@@ -137,26 +114,14 @@ function mapFirebaseAuthError(error: unknown): {
     code === 'auth/app-not-authorized' ||
     code === 'auth/configuration-not-found'
   ) {
-    return {
-      unauthorizedDomain: null,
-      message: `إعدادات Firebase غير مكتملة (${code}). يمكنك الدخول بالبريد وكلمة المرور.`,
-    };
+    return 'تعذر إتمام الدخول عبر Google حالياً. يمكنك الدخول بالبريد وكلمة المرور.';
   }
 
   if (code === 'auth/popup-blocked') {
-    return {
-      unauthorizedDomain: null,
-      message:
-        'المتصفح منع نافذة اختيار الحساب. اسمح بالنوافذ المنبثقة أو ادخل بالبريد وكلمة المرور.',
-    };
+    return 'المتصفح منع نافذة اختيار الحساب. اسمح بالنوافذ المنبثقة أو ادخل بالبريد وكلمة المرور.';
   }
 
-  return {
-    unauthorizedDomain: null,
-    message: code
-      ? `تعذر تسجيل الدخول عبر Google (${code}). يمكنك تسجيل الدخول بالبريد وكلمة المرور.`
-      : 'تعذر تسجيل الدخول عبر Google. يمكنك تسجيل الدخول بالبريد وكلمة المرور.',
-  };
+  return 'تعذر تسجيل الدخول عبر Google حالياً. يمكنك تسجيل الدخول بالبريد وكلمة المرور.';
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -165,18 +130,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [isInAppBrowser] = useState<boolean>(() => detectSocialInAppBrowser());
 
   const clearAuthError = () => {
     setAuthError(null);
-    setUnauthorizedDomain(null);
   };
 
   const openAuthModal = () => {
     setAuthError(null);
-    setUnauthorizedDomain(null);
     setAuthModalOpen(true);
   };
 
@@ -212,7 +174,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           displayName: parsed.user.displayName,
         });
         setAuthError(null);
-        setUnauthorizedDomain(null);
         return true;
       }
 
@@ -224,12 +185,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (res.status === 404 || (!parsed.error && rawText.trim().startsWith('<'))) {
-        setAuthError(
-          'واجهة الخادم (/api/auth/me) لا تستجيب على الاستضافة. تأكد من رفع دوال Netlify وإعدادات Supabase.'
-        );
+        setAuthError('تعذر الاتصال بالخادم حالياً. يرجى المحاولة مرة أخرى بعد قليل.');
       } else {
         setAuthError(
-          parsed.error || `تعذر التحقق من حسابك في الخادم (رمز ${res.status}).`
+          parsed.error || 'تعذر التحقق من حسابك حالياً. يرجى المحاولة مرة أخرى.'
         );
       }
       if (!isLocalToken) {
@@ -267,10 +226,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
       .catch((error: unknown) => {
         if (!active) return;
-        const mapped = mapFirebaseAuthError(error);
-        if (mapped.message) {
-          setAuthError(mapped.message);
-          setUnauthorizedDomain(mapped.unauthorizedDomain);
+        const message = mapFirebaseAuthError(error);
+        if (message) {
+          setAuthError(message);
         }
       });
 
@@ -307,7 +265,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signInWithGoogle = async () => {
     setAuthError(null);
-    setUnauthorizedDomain(null);
     if (isInAppBrowser) {
       setAuthError(
         'متصفح التطبيق الداخلي (مثل Messenger أو Facebook) يمنع تسجيل الدخول عبر Google. استخدم تسجيل الدخول بالبريد وكلمة المرور في الأعلى أو افتح الرابط في Chrome.'
@@ -332,19 +289,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           await signInWithRedirect(auth, googleAuthProvider);
           return;
         } catch (redirectError: unknown) {
-          const mapped = mapFirebaseAuthError(redirectError);
-          if (mapped.message) {
-            setAuthError(mapped.message);
-            setUnauthorizedDomain(mapped.unauthorizedDomain);
+          const message = mapFirebaseAuthError(redirectError);
+          if (message) {
+            setAuthError(message);
           }
           return;
         }
       }
 
-      const mapped = mapFirebaseAuthError(error);
-      if (mapped.message) {
-        setAuthError(mapped.message);
-        setUnauthorizedDomain(mapped.unauthorizedDomain);
+      const message = mapFirebaseAuthError(error);
+      if (message) {
+        setAuthError(message);
       }
     } finally {
       setSigningIn(false);
@@ -356,7 +311,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     password: string;
   }): Promise<EmailAuthResult> => {
     setAuthError(null);
-    setUnauthorizedDomain(null);
     setSigningIn(true);
     try {
       const res = await fetch('/api/auth/login', {
@@ -381,7 +335,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const errorMsg =
           data.error ||
           (res.status === 404 || rawText.trim().startsWith('<')
-            ? 'تعذر الوصول إلى خادم المنصة. تأكد من نشر دوال Netlify وقاعدة البيانات.'
+            ? 'تعذر الاتصال بالخادم حالياً. يرجى المحاولة مرة أخرى.'
             : 'تعذر تسجيل الدخول. تأكد من البيانات وحاول مجدداً.');
         return {
           ok: false,
@@ -413,7 +367,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     ownerSetupCode?: string;
   }): Promise<EmailAuthResult> => {
     setAuthError(null);
-    setUnauthorizedDomain(null);
     setSigningIn(true);
     try {
       const res = await fetch('/api/auth/register', {
@@ -438,7 +391,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const errorMsg =
           data.error ||
           (res.status === 404 || rawText.trim().startsWith('<')
-            ? 'تعذر الوصول إلى خادم المنصة. تأكد من نشر دوال Netlify وقاعدة البيانات.'
+            ? 'تعذر الاتصال بالخادم حالياً. يرجى المحاولة مرة أخرى.'
             : 'تعذر إنشاء الحساب. تحقق من البيانات وأعد المحاولة.');
         return {
           ok: false,
@@ -504,7 +457,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setFirebaseUser(null);
     setProfile(null);
     setAuthError(null);
-    setUnauthorizedDomain(null);
   };
 
   const getToken = async () => {
@@ -533,7 +485,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         signingIn,
         authError,
-        unauthorizedDomain,
         isInAppBrowser,
         authModalOpen,
         openAuthModal,
