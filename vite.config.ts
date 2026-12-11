@@ -6,7 +6,12 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const buildVersion = new Date().toISOString();
+
   return {
+    define: {
+      __APP_BUILD_VERSION__: JSON.stringify(buildVersion),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -53,6 +58,9 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
           globPatterns: [
             '**/*.{js,css,html,ico,woff,woff2}',
             'pwa-*.png',
@@ -60,8 +68,17 @@ export default defineConfig(() => {
             'icon.svg',
           ],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/\.netlify\//, /^\/__\//],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/\.netlify\//,
+            /^\/__\//,
+            /^\/version\.json/,
+          ],
           runtimeCaching: [
+            {
+              urlPattern: /\/version\.json(?:\?.*)?$/i,
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
               handler: 'CacheFirst',
@@ -111,9 +128,8 @@ export default defineConfig(() => {
           enabled: false,
         },
       }),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies src/assets and writes version.json into dist/ for auto-update detection.
+      // Do not remove.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -122,6 +138,12 @@ export default defineConfig(() => {
             return;
           }
           const distDir = path.resolve(import.meta.dirname, 'dist');
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.resolve(distDir, 'version.json'),
+              JSON.stringify({ version: buildVersion })
+            );
+          }
           const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
