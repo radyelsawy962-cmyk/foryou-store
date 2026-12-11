@@ -97,13 +97,13 @@ function DepositMethodArtwork({
   if (compact) {
     if (isPresetIcon || imgFailed) {
       return (
-        <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#111221] border border-white/15 flex items-center justify-center shrink-0">
+        <div className="white-sheen-card w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#111221] border border-white/15 flex items-center justify-center shrink-0">
           {renderPresetIcon()}
         </div>
       );
     }
     return (
-      <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#0A0B14] border border-white/15 overflow-hidden flex items-center justify-center p-1.5 shrink-0">
+      <div className="white-sheen-card w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#0A0B14] border border-white/15 overflow-hidden flex items-center justify-center p-1.5 shrink-0">
         <img
           src={imageUrl}
           alt={nameAr}
@@ -693,13 +693,13 @@ export function WalletView({
             لا توجد طرق إيداع مفعلة حالياً من الإدارة. يرجى المحاولة لاحقاً أو التواصل معنا.
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3.5 sm:gap-4">
+          <div className="white-sheen-grid grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3.5 sm:gap-4">
             {visibleDepositMethods.map((card) => (
               <button
                 key={card.id}
                 type="button"
                 onClick={() => onSelectMethod(card.slug)}
-                className="group relative p-3 sm:p-4 rounded-2xl border bg-[#07070D]/85 border-white/10 hover:border-[#FACC15]/70 hover:-translate-y-0.5 hover:shadow-[0_14px_30px_-14px_rgba(250,204,21,0.3)] text-right transition-all cursor-pointer flex flex-col gap-3"
+                className="white-sheen-card group relative p-3 sm:p-4 rounded-2xl border bg-[#07070D]/85 border-white/15 hover:border-[#FACC15]/70 hover:-translate-y-0.5 hover:shadow-[0_14px_30px_-14px_rgba(250,204,21,0.3)] text-right transition-all cursor-pointer flex flex-col gap-3"
               >
                 <div className="relative w-full">
                   <DepositMethodArtwork imageUrl={card.imageUrl} nameAr={card.nameAr} />

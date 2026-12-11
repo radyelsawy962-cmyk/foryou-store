@@ -151,7 +151,7 @@ export function AppsView({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5 sm:gap-5">
+        <div className="white-sheen-grid grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5 sm:gap-5">
           {filteredApps.map((app) => {
             const outOfStock = app.trackStock && app.coinStock <= 0;
 
@@ -162,7 +162,7 @@ export function AppsView({
                 onClick={() => onSelectApp(app.slug)}
                 className="group flex flex-col items-center gap-2 text-center transition-transform duration-200 hover:-translate-y-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] rounded-2xl"
               >
-                <div className="relative w-full aspect-square rounded-2xl overflow-hidden border border-purple-400/20 group-hover:border-[#FACC15]/70 transition-colors shadow-[0_10px_24px_-12px_rgba(0,0,0,0.8)]">
+                <div className="white-sheen-card relative w-full aspect-square rounded-2xl overflow-hidden border border-purple-400/20 group-hover:border-[#FACC15]/70 transition-colors shadow-[0_10px_24px_-12px_rgba(0,0,0,0.8)]">
                   <AppArtwork
                     imageUrl={app.imageUrl}
                     name={app.name}

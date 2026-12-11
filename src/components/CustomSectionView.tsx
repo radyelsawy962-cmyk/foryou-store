@@ -90,13 +90,13 @@ export function CustomSectionView({
           <p className="text-xs text-slate-400">يمكن للإدارة إضافة عناصر وعروض من لوحة التحكم.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5">
+        <div className="white-sheen-grid grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5">
           {section.items.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => handleItemClick(item)}
-              className="shimmer-surface group flex flex-col rounded-2xl overflow-hidden border border-purple-400/25 hover:border-[#FACC15]/75 bg-[#120F22] shadow-lg transition-all hover:-translate-y-0.5 text-right cursor-pointer"
+              className="white-sheen-card group flex flex-col rounded-2xl overflow-hidden border border-purple-400/25 hover:border-[#FACC15]/75 bg-[#120F22] shadow-lg transition-all hover:-translate-y-0.5 text-right cursor-pointer"
             >
               <div className="relative w-full aspect-square overflow-hidden bg-[#0A0912]">
                 <img

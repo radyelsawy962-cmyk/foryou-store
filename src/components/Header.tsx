@@ -340,16 +340,16 @@ export function Header({
                     ? 'إيقاف الموسيقى'
                     : 'تشغيل الموسيقى'
                 }
-                className={`hidden sm:flex w-9 h-9 sm:w-10 sm:h-10 rounded-xl border items-center justify-center transition-all cursor-pointer shrink-0 ${
+                className={`flex w-7 h-7 min-[390px]:w-8 min-[390px]:h-8 sm:w-10 sm:h-10 rounded-xl border items-center justify-center transition-all cursor-pointer shrink-0 ${
                   musicState.isPlaying && !musicState.isMuted
-                    ? 'bg-[#FACC15]/18 border-[#FACC15]/55 text-[#FACC15] shadow-[0_0_12px_rgba(250,204,21,0.28)]'
-                    : 'bg-white/10 hover:bg-white/18 border-white/15 text-slate-300'
+                    ? 'bg-[#FACC15]/20 border-[#FACC15]/60 text-[#FACC15] shadow-[0_0_12px_rgba(250,204,21,0.3)]'
+                    : 'bg-white/10 hover:bg-white/18 border-white/20 text-purple-100'
                 }`}
               >
                 {musicState.isPlaying && !musicState.isMuted ? (
-                  <Volume2 className="w-4 h-4" />
+                  <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 ) : (
-                  <VolumeX className="w-4 h-4" />
+                  <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 )}
               </button>
             )}
@@ -358,9 +358,9 @@ export function Header({
               type="button"
               onClick={onQuickSearchClick}
               aria-label="بحث سريع عن التطبيقات"
-              className="hidden min-[430px]:flex w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-white/10 hover:bg-white/18 border border-white/15 items-center justify-center text-white transition-colors cursor-pointer"
+              className="hidden sm:flex w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white/10 hover:bg-white/18 border border-white/15 items-center justify-center text-white transition-colors cursor-pointer"
             >
-              <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <Search className="w-4 h-4" />
             </button>
 
             <button
@@ -399,13 +399,13 @@ export function Header({
                 type="button"
                 onClick={() => handleLink('/wallet')}
                 aria-label="رصيد المحفظة وإيداع الأموال"
-                className={`shimmer-surface inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 h-7 min-[390px]:h-8 sm:h-10 rounded-xl border font-mono-tabular text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                className={`shimmer-surface inline-flex items-center gap-1 sm:gap-1.5 px-1.5 min-[390px]:px-2 sm:px-3 h-7 min-[390px]:h-8 sm:h-10 rounded-xl border font-mono-tabular text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   currentPath === '/wallet'
                     ? 'bg-emerald-500/25 border-emerald-400 text-white'
                     : 'bg-white/10 hover:bg-white/18 border-emerald-400/40 text-white'
                 }`}
               >
-                <Plus className="w-3 h-3 text-emerald-300 shrink-0" />
+                <Plus className="hidden min-[390px]:block w-3 h-3 text-emerald-300 shrink-0" />
                 <span dir="ltr" className="text-[#FACC15]">
                   {formatPriceUsd(profile?.walletBalanceCents ?? 0)}
                 </span>
@@ -417,16 +417,17 @@ export function Header({
               <button
                 type="button"
                 onClick={() => handleLink('/account')}
-                className="shimmer-surface relative inline-flex items-center gap-1 sm:gap-2 px-2 sm:px-3.5 h-7 min-[390px]:h-8 sm:h-10 rounded-xl bg-[#0D0B18]/80 border border-[#FACC15]/40 text-[11px] sm:text-sm font-medium text-white hover:border-[#FACC15] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                aria-label={isActiveAdmin ? 'الإدارة' : 'حسابي'}
+                className="shimmer-surface relative inline-flex items-center justify-center gap-1 sm:gap-2 w-7 min-[390px]:w-8 sm:w-auto sm:px-3.5 h-7 min-[390px]:h-8 sm:h-10 rounded-xl bg-[#0D0B18]/80 border border-[#FACC15]/40 text-[11px] sm:text-sm font-medium text-white hover:border-[#FACC15] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <UserCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#FACC15]" />
-                <span className="hidden min-[420px]:inline">
+                <span className="hidden sm:inline">
                   {isActiveAdmin ? 'الإدارة' : 'حسابي'}
                 </span>
                 {(profile?.pendingInvitations?.length ?? 0) > 0 && (
                   <span
                     aria-label="دعوة إدارية جديدة"
-                    className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-[#FACC15] shadow-[0_0_8px_#FACC15]"
+                    className="absolute -top-0.5 -left-0.5 sm:static w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-[#FACC15] shadow-[0_0_8px_#FACC15]"
                   />
                 )}
               </button>

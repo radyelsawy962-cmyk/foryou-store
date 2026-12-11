@@ -114,6 +114,85 @@
   animation: shimmerGlide 4.2s cubic-bezier(0.25, 0.8, 0.25, 1) infinite;
 }
 
+/* Soft silky animated white sheen on individual app & payment method cards */
+@keyframes whiteSheenSweep {
+  0% {
+    transform: translate3d(165%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.95;
+  }
+  52% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(-265%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+.white-sheen-card {
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.white-sheen-card::after {
+  content: '';
+  position: absolute;
+  inset: -10% 0;
+  width: 52%;
+  z-index: 30;
+  pointer-events: none;
+  background: linear-gradient(
+    102deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0) 20%,
+    rgba(255, 255, 255, 0.11) 38%,
+    rgba(255, 255, 255, 0.34) 50%,
+    rgba(255, 255, 255, 0.11) 62%,
+    rgba(255, 255, 255, 0) 80%,
+    transparent 100%
+  );
+  transform: translate3d(165%, 0, 0) skewX(-24deg);
+  will-change: transform, opacity;
+  animation: whiteSheenSweep 4.1s cubic-bezier(0.25, 0.8, 0.25, 1) infinite;
+}
+
+.white-sheen-card:hover::after {
+  animation-duration: 2.1s;
+}
+
+/* Stagger each card's white sheen independently across grids */
+.white-sheen-grid > :nth-child(6n + 1) .white-sheen-card::after,
+.white-sheen-grid > .white-sheen-card:nth-child(6n + 1)::after {
+  animation-delay: 0s;
+}
+.white-sheen-grid > :nth-child(6n + 2) .white-sheen-card::after,
+.white-sheen-grid > .white-sheen-card:nth-child(6n + 2)::after {
+  animation-delay: 0.65s;
+}
+.white-sheen-grid > :nth-child(6n + 3) .white-sheen-card::after,
+.white-sheen-grid > .white-sheen-card:nth-child(6n + 3)::after {
+  animation-delay: 1.3s;
+}
+.white-sheen-grid > :nth-child(6n + 4) .white-sheen-card::after,
+.white-sheen-grid > .white-sheen-card:nth-child(6n + 4)::after {
+  animation-delay: 1.95s;
+}
+.white-sheen-grid > :nth-child(6n + 5) .white-sheen-card::after,
+.white-sheen-grid > .white-sheen-card:nth-child(6n + 5)::after {
+  animation-delay: 2.6s;
+}
+.white-sheen-grid > :nth-child(6n + 6) .white-sheen-card::after,
+.white-sheen-grid > .white-sheen-card:nth-child(6n + 6)::after {
+  animation-delay: 3.25s;
+}
+
 @keyframes gemFallDrift {
   0% {
     transform: translate3d(0, -10vh, 0) rotate(0deg);
@@ -140,122 +219,161 @@
   animation-iteration-count: infinite;
 }
 
-@keyframes cinemaLockupFloat {
+/* High-energy beat-driven choreography for BrandIntroCinema */
+@keyframes cinemaEnergyLockup {
   0%, 100% {
-    transform: translateY(0px) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
-  50% {
-    transform: translateY(-2.5px) scale(1.018);
+  18% {
+    transform: translate3d(0, -3px, 0) scale(1.032);
+  }
+  38% {
+    transform: translate3d(0, 0.5px, 0) scale(0.992);
+  }
+  58% {
+    transform: translate3d(0, -2px, 0) scale(1.022);
+  }
+  78% {
+    transform: translate3d(0, 0, 0) scale(0.996);
   }
 }
 
-@keyframes cinemaOrbitPulse {
-  0%, 100% {
-    transform: scale(0.96);
+@keyframes cinemaOrbitSpinCw {
+  0% {
+    transform: rotate(0deg) scale(0.97);
+    opacity: 0.55;
+  }
+  50% {
+    transform: rotate(180deg) scale(1.08);
+    opacity: 0.95;
+  }
+  100% {
+    transform: rotate(360deg) scale(0.97);
+    opacity: 0.55;
+  }
+}
+
+@keyframes cinemaOrbitSpinCcw {
+  0% {
+    transform: rotate(360deg) scale(1.06);
     opacity: 0.45;
   }
   50% {
-    transform: scale(1.08);
-    opacity: 0.9;
+    transform: rotate(180deg) scale(0.94);
+    opacity: 0.85;
+  }
+  100% {
+    transform: rotate(0deg) scale(1.06);
+    opacity: 0.45;
   }
 }
 
 @keyframes cinemaCoreGlow {
   0%, 100% {
     opacity: 0.35;
-    transform: scale(0.95);
+    transform: scale(0.92);
+  }
+  25% {
+    opacity: 0.95;
+    transform: scale(1.22);
   }
   50% {
-    opacity: 0.85;
-    transform: scale(1.12);
+    opacity: 0.5;
+    transform: scale(1.02);
+  }
+  75% {
+    opacity: 0.9;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes cinemaWordKick {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: brightness(1);
+  }
+  20% {
+    transform: translate3d(0, -2.5px, 0) scale(1.055);
+    filter: brightness(1.24);
+  }
+  45% {
+    transform: translate3d(0, 0, 0) scale(0.99);
+    filter: brightness(1.02);
   }
 }
 
 @keyframes cinemaUnderlineSweep {
   0% {
-    transform: translateX(-110%);
-    opacity: 0.3;
+    transform: translateX(-115%) scaleX(0.7);
+    opacity: 0.25;
   }
-  50% {
+  45% {
     opacity: 1;
+    transform: translateX(40%) scaleX(1.2);
   }
   100% {
-    transform: translateX(220%);
-    opacity: 0.3;
-  }
-}
-
-@keyframes cinemaTitleReveal {
-  0% {
+    transform: translateX(230%) scaleX(0.7);
     opacity: 0.25;
-    transform: scale(0.94);
-    filter: brightness(1.35);
-  }
-  18% {
-    opacity: 1;
-    transform: scale(1.02);
-    filter: brightness(1.18);
-  }
-  32%, 82% {
-    opacity: 1;
-    transform: scale(1);
-    filter: brightness(1);
-  }
-  94% {
-    opacity: 0.85;
-    transform: scale(0.985);
-    filter: brightness(1.15);
-  }
-  100% {
-    opacity: 0.25;
-    transform: scale(0.94);
-    filter: brightness(1.35);
   }
 }
 
 @keyframes cinemaSubtitleFade {
-  0%, 10% {
-    opacity: 0.35;
-    transform: translateY(3px);
-  }
-  26%, 84% {
-    opacity: 0.95;
+  0%, 100% {
+    opacity: 0.78;
     transform: translateY(0px);
   }
-  100% {
-    opacity: 0.35;
-    transform: translateY(3px);
+  50% {
+    opacity: 1;
+    transform: translateY(-1px);
   }
 }
 
 .cinema-stage-lockup {
   will-change: transform;
-  animation: cinemaLockupFloat 6s ease-in-out infinite;
+  animation: cinemaEnergyLockup 1.88s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 .cinema-orbit-ring {
   will-change: transform, opacity;
-  animation: cinemaOrbitPulse 3.6s ease-in-out infinite;
+  animation: cinemaOrbitSpinCw 6.5s linear infinite;
+}
+
+.cinema-orbit-ring-alt {
+  will-change: transform, opacity;
+  animation: cinemaOrbitSpinCcw 8.5s linear infinite;
 }
 
 .cinema-core-glow {
   will-change: transform, opacity;
-  animation: cinemaCoreGlow 3.6s ease-in-out infinite;
+  animation: cinemaCoreGlow 1.88s ease-in-out infinite;
 }
 
 .cinema-underline-sweep {
   will-change: transform, opacity;
-  animation: cinemaUnderlineSweep 3s cubic-bezier(0.25, 0.8, 0.25, 1) infinite;
+  animation: cinemaUnderlineSweep 1.6s cubic-bezier(0.25, 0.8, 0.25, 1) infinite;
 }
 
-.cinema-title-reveal {
-  will-change: transform, opacity, filter;
-  animation: cinemaTitleReveal 6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+.cinema-word-1 {
+  display: inline-block;
+  will-change: transform, filter;
+  animation: cinemaWordKick 1.88s cubic-bezier(0.22, 1, 0.36, 1) infinite 0s;
+}
+
+.cinema-word-2 {
+  display: inline-block;
+  will-change: transform, filter;
+  animation: cinemaWordKick 1.88s cubic-bezier(0.22, 1, 0.36, 1) infinite 0.16s;
+}
+
+.cinema-word-3 {
+  display: inline-block;
+  will-change: transform, filter;
+  animation: cinemaWordKick 1.88s cubic-bezier(0.22, 1, 0.36, 1) infinite 0.32s;
 }
 
 .cinema-subtitle-fade {
   will-change: transform, opacity;
-  animation: cinemaSubtitleFade 6s ease-in-out infinite;
+  animation: cinemaSubtitleFade 1.88s ease-in-out infinite;
 }
 
 @keyframes topupAuraPulse {
@@ -350,11 +468,15 @@ a[role='button']:active {
   }
   .shimmer-surface::after,
   .shimmer-btn::after,
+  .white-sheen-card::after,
   .cinema-stage-lockup,
   .cinema-orbit-ring,
+  .cinema-orbit-ring-alt,
   .cinema-core-glow,
   .cinema-underline-sweep,
-  .cinema-title-reveal,
+  .cinema-word-1,
+  .cinema-word-2,
+  .cinema-word-3,
   .cinema-subtitle-fade,
   .topup-aura-orb,
   .topup-beam-line,
@@ -370,7 +492,8 @@ a[role='button']:active {
     transform: none !important;
   }
   .shimmer-surface::after,
-  .shimmer-btn::after {
+  .shimmer-btn::after,
+  .white-sheen-card::after {
     opacity: 0 !important;
   }
   .falling-gem-item {

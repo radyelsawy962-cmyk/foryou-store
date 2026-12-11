@@ -331,13 +331,13 @@ export function HomeView({
       {/* 3. Side-by-Side Square Entry Cards with Admin-Controllable Outer Frames */}
       <section
         aria-label="أقسام المتجر الرئيسية"
-        className="grid grid-cols-2 gap-3 sm:gap-5 max-w-2xl mx-auto w-full"
+        className="white-sheen-grid grid grid-cols-2 gap-3 sm:gap-5 max-w-2xl mx-auto w-full"
       >
         {/* Square Card 1: Top-Up Apps */}
         <button
           type="button"
           onClick={onEnterApps}
-          className="shimmer-surface group relative flex flex-col w-full rounded-2xl sm:rounded-3xl overflow-hidden border border-purple-400/35 hover:border-[#FACC15]/80 bg-[#120F22] shadow-[0_18px_40px_-16px_rgba(139,92,246,0.45)] transition-all duration-200 hover:-translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+          className="white-sheen-card group relative flex flex-col w-full rounded-2xl sm:rounded-3xl overflow-hidden border border-purple-400/35 hover:border-[#FACC15]/80 bg-[#120F22] shadow-[0_18px_40px_-16px_rgba(139,92,246,0.45)] transition-all duration-200 hover:-translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
         >
           <div className="relative w-full aspect-square overflow-hidden">
             {!appsShowcaseFailed ? (
@@ -404,7 +404,7 @@ export function HomeView({
         <button
           type="button"
           onClick={onEnterWallet}
-          className="shimmer-surface group relative flex flex-col w-full rounded-2xl sm:rounded-3xl overflow-hidden border border-[#FACC15]/35 hover:border-[#FACC15]/85 bg-[#120F22] shadow-[0_18px_40px_-16px_rgba(250,204,21,0.3)] transition-all duration-200 hover:-translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+          className="white-sheen-card group relative flex flex-col w-full rounded-2xl sm:rounded-3xl overflow-hidden border border-[#FACC15]/35 hover:border-[#FACC15]/85 bg-[#120F22] shadow-[0_18px_40px_-16px_rgba(250,204,21,0.3)] transition-all duration-200 hover:-translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
         >
           <div className="relative w-full aspect-square overflow-hidden">
             {!depositShowcaseFailed ? (
@@ -483,13 +483,13 @@ export function HomeView({
             </h2>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+          <div className="white-sheen-grid grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
             {customSections.map((sec) => (
               <button
                 key={sec.id}
                 type="button"
                 onClick={() => onOpenSection(sec.id)}
-                className="shimmer-surface group relative flex flex-col rounded-2xl overflow-hidden border border-purple-400/25 hover:border-[#FACC15]/75 bg-[#120F22] shadow-lg transition-all duration-200 hover:-translate-y-0.5 cursor-pointer text-right"
+                className="white-sheen-card group relative flex flex-col rounded-2xl overflow-hidden border border-purple-400/25 hover:border-[#FACC15]/75 bg-[#120F22] shadow-lg transition-all duration-200 hover:-translate-y-0.5 cursor-pointer text-right"
               >
                 <div className="relative w-full aspect-square overflow-hidden bg-[#0D0B18]">
                   <img
