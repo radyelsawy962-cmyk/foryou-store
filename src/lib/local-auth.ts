@@ -5,6 +5,7 @@ export interface LocalSessionPayload {
   sub: string;
   userId: number;
   email: string;
+  pwv?: string;
   iat: number;
   exp: number;
 }
@@ -44,6 +45,25 @@ function getSessionSigningKey(): string {
     .createHmac('sha256', `fy_local_session_v1:${dbHost}:${dbUser}`)
     .update(dbPass)
     .digest('hex');
+}
+
+export function computePasswordVersion(passwordHash: string | null | undefined): string | undefined {
+  if (!passwordHash) return undefined;
+  return crypto
+    .createHmac('sha256', getSessionSigningKey())
+    .update(`pwv:${passwordHash}`)
+    .digest('hex')
+    .slice(0, 16);
+}
+
+export function verifyPasswordVersion(
+  tokenPwv: string | undefined,
+  currentPasswordHash: string | null | undefined
+): boolean {
+  if (!tokenPwv) return true;
+  const expected = computePasswordVersion(currentPasswordHash);
+  if (!expected) return false;
+  return sha256TimingSafeEqual(tokenPwv, expected);
 }
 
 export function hashPassword(password: string): string {
@@ -91,6 +111,7 @@ export function signLocalSessionToken(input: {
   uid: string;
   userId: number;
   email: string;
+  pwv?: string;
 }): string {
   const nowSec = Math.floor(Date.now() / 1000);
   const header = toBase64Url(JSON.stringify({ alg: 'HS256', typ: 'fy_local' }));
@@ -99,6 +120,7 @@ export function signLocalSessionToken(input: {
     sub: input.uid,
     userId: input.userId,
     email: input.email,
+    ...(input.pwv ? { pwv: input.pwv } : {}),
     iat: nowSec,
     exp: nowSec + SESSION_TTL_SECONDS,
   };

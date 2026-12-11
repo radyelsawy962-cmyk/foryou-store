@@ -434,11 +434,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify(input),
       });
       const data = (await res.json().catch(() => ({}))) as {
+        token?: string;
         user?: UserProfile;
         error?: string;
       };
       if (!res.ok) {
         return { ok: false, error: data.error || 'تعذر تحديث كلمة المرور.' };
+      }
+      if (data.token && !auth.currentUser) {
+        setStoredLocalToken(data.token);
       }
       if (data.user) {
         setProfile(data.user);

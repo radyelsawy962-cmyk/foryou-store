@@ -59,9 +59,9 @@ export const requireAuth = async (
     }
 
     try {
-      const dbUser = await getUserById(payload.userId);
+      const dbUser = await getUserById(payload.userId, payload.pwv);
       if (!dbUser) {
-        return res.status(401).json({ error: 'الحساب غير موجود أو تم حذفه.' });
+        return res.status(401).json({ error: 'الحساب غير موجود أو انتهت صلاحية الجلسة.' });
       }
       req.dbUser = dbUser;
       return next();
@@ -76,6 +76,9 @@ export const requireAuth = async (
   let decodedToken: DecodedIdToken;
   try {
     decodedToken = await adminAuth.verifyIdToken(token);
+    if (!decodedToken.email || decodedToken.email_verified !== true) {
+      return res.status(401).json({ error: 'يرجى تأكيد البريد الإلكتروني للحساب أولاً.' });
+    }
     req.firebaseUser = decodedToken;
   } catch (error) {
     console.error('Error verifying Firebase ID token:', error);
@@ -85,8 +88,9 @@ export const requireAuth = async (
   try {
     const dbUser = await getOrCreateUser(
       decodedToken.uid,
-      decodedToken.email || '',
-      decodedToken.name || undefined
+      decodedToken.email,
+      decodedToken.name || undefined,
+      { emailVerified: decodedToken.email_verified === true }
     );
     req.dbUser = dbUser;
     next();
@@ -112,19 +116,22 @@ export const optionalAuth = async (
   try {
     if (isLocalSessionToken(token)) {
       const payload = verifyLocalSessionToken(token);
-      const dbUser = await getUserById(payload.userId);
+      const dbUser = await getUserById(payload.userId, payload.pwv);
       if (dbUser) {
         req.dbUser = dbUser;
       }
     } else {
       const decodedToken = await adminAuth.verifyIdToken(token);
-      req.firebaseUser = decodedToken;
-      const dbUser = await getOrCreateUser(
-        decodedToken.uid,
-        decodedToken.email || '',
-        decodedToken.name || undefined
-      );
-      req.dbUser = dbUser;
+      if (decodedToken.email && decodedToken.email_verified === true) {
+        req.firebaseUser = decodedToken;
+        const dbUser = await getOrCreateUser(
+          decodedToken.uid,
+          decodedToken.email,
+          decodedToken.name || undefined,
+          { emailVerified: true }
+        );
+        req.dbUser = dbUser;
+      }
     }
   } catch {
     // Proceed as guest if optional token is invalid/expired

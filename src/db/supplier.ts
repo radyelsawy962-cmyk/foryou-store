@@ -932,7 +932,9 @@ export async function handleSupplierWebhook(input: {
   }
 
   if (candidateSecrets.size === 0) {
-    throw new Error('لم يتم إعداد مفتاح التحقق (Webhook Secret) للموزع.');
+    const authErr = new Error('توقيع Webhook الموزع غير صالح.');
+    (authErr as Error & { statusCode?: number }).statusCode = 401;
+    throw authErr;
   }
 
   let authorized = false;

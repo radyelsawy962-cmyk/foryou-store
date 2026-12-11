@@ -128,8 +128,15 @@ function validateImageUrlOrDataUrl(
     return trimmed;
   }
 
-  if (/^https:\/\/.+/.test(trimmed) && trimmed.length <= 1024) {
-    return trimmed;
+  if (/^https:\/\/[^\s]+$/i.test(trimmed) && trimmed.length <= 1024) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:') {
+        return trimmed;
+      }
+    } catch {
+      // Fall through to throw
+    }
   }
 
   throw new Error('رابط أو مسار الصورة غير صالح.');
@@ -201,6 +208,9 @@ const CANONICAL_AUDIO_MIMES: Record<string, string> = {
   'audio/x-flac': 'audio/flac',
   'audio/amr': 'audio/amr',
   'audio/3gpp': 'audio/3gpp',
+  'audio/3gpp2': 'audio/3gpp2',
+  'audio/mp4a': 'audio/mp4',
+  'audio/x-ms-wma': 'audio/x-ms-wma',
 };
 
 function validateAudioDataUrl(dataUrl?: string | null): string | null {
@@ -222,9 +232,7 @@ function validateAudioDataUrl(dataUrl?: string | null): string | null {
   }
 
   const rawMime = match[1].toLowerCase();
-  const canonicalMime =
-    CANONICAL_AUDIO_MIMES[rawMime] ||
-    (rawMime.startsWith('audio/') ? rawMime : '');
+  const canonicalMime = CANONICAL_AUDIO_MIMES[rawMime] || '';
   if (!canonicalMime) {
     throw new Error(
       'صيغة الملف الصوتي غير مدعومة. المسموح: MP3 أو M4A أو WAV أو OGG أو AAC.'
@@ -238,10 +246,17 @@ function validateAudioExternalUrl(raw?: string | null): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  if (!/^https:\/\/.+/.test(trimmed) || trimmed.length > 1024) {
-    throw new Error('يجب أن يبدأ رابط الصوت بـ https:// وألا يتجاوز 1024 حرفاً.');
+  if (/^https:\/\/[^\s]+$/i.test(trimmed) && trimmed.length <= 1024) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:') {
+        return trimmed;
+      }
+    } catch {
+      // Fall through to throw
+    }
   }
-  return trimmed;
+  throw new Error('يجب أن يبدأ رابط الصوت بـ https:// ويكون صحيحاً.');
 }
 
 async function getSafeMainStoreSettings(includeInternalBankFields = false) {
@@ -310,13 +325,36 @@ export async function getCustomMusicAudioPayload() {
   if (!match) return null;
 
   const rawMime = match[1].toLowerCase();
-  const mimeType =
-    CANONICAL_AUDIO_MIMES[rawMime] ||
-    (rawMime.startsWith('audio/') ? rawMime : null);
+  const mimeType = CANONICAL_AUDIO_MIMES[rawMime] || null;
   if (!mimeType) return null;
 
   const buffer = Buffer.from(match[2], 'base64');
   return { mimeType, buffer };
+}
+
+async function safeFetchPublicHttps(
+  rawUrl: string,
+  init: Omit<RequestInit, 'redirect'>,
+  maxRedirects = 2
+): Promise<Response> {
+  let currentUrl = await assertSafePublicHttpsUrl(rawUrl);
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const res = await fetch(currentUrl.toString(), {
+      ...init,
+      redirect: 'manual',
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location || hop === maxRedirects) {
+        return res;
+      }
+      const nextUrl = new URL(location, currentUrl);
+      currentUrl = await assertSafePublicHttpsUrl(nextUrl.toString());
+      continue;
+    }
+    return res;
+  }
+  throw new Error('تجاوز عدد مرات إعادة التوجيه المسموح.');
 }
 
 const TIKTOK_CDN_HOST_SUFFIXES = [
@@ -579,7 +617,7 @@ async function lookupLiveTikTokProfile(handle: string): Promise<{
   }
 
   try {
-    const res = await fetch(
+    const res = await safeFetchPublicHttps(
       `https://www.tiktok.com/@${encodeURIComponent(safeHandle)}`,
       {
         method: 'GET',
@@ -643,7 +681,7 @@ async function lookupLiveTikTokProfile(handle: string): Promise<{
   }
 
   try {
-    const oembedRes = await fetch(
+    const oembedRes = await safeFetchPublicHttps(
       `https://www.tiktok.com/oembed?url=${encodeURIComponent(
         `https://www.tiktok.com/@${safeHandle}`
       )}`,
@@ -997,9 +1035,8 @@ async function lookupPublicPlatformProfile(
     }
     if (!targetUrl) return null;
 
-    const res = await fetch(targetUrl, {
+    const res = await safeFetchPublicHttps(targetUrl, {
       method: 'GET',
-      redirect: 'follow',
       signal: AbortSignal.timeout(3800),
       headers: {
         'User-Agent':
@@ -1514,6 +1551,7 @@ export async function getAdminOverview(currentUserIsOwner = false) {
           displayName: users.displayName,
           role: users.role,
           walletBalanceCents: users.walletBalanceCents,
+          hasPassword: sql<boolean>`(${users.passwordHash} is not null)`,
           isBanned: users.isBanned,
           bannedUntil: users.bannedUntil,
           banReason: users.banReason,
@@ -2357,7 +2395,20 @@ export async function createAppPackage(input: {
   isPopular?: boolean;
 }) {
   try {
-    if (!input.title.trim() || input.coinsAmount <= 0 || input.priceCents <= 0) {
+    const coins = Math.round(Number(input.coinsAmount));
+    const bonus = Math.max(0, Math.round(Number(input.bonusCoins || 0)));
+    const price = Math.round(Number(input.priceCents));
+    if (
+      !input.title.trim() ||
+      !Number.isFinite(coins) ||
+      coins < 1 ||
+      coins > 100_000_000 ||
+      !Number.isFinite(bonus) ||
+      bonus > 100_000_000 ||
+      !Number.isFinite(price) ||
+      price < 1 ||
+      price > 10_000_000
+    ) {
       throw new Error('بيانات الباقة غير مكتملة أو غير صالحة.');
     }
 
@@ -2366,9 +2417,9 @@ export async function createAppPackage(input: {
       .values({
         appId: input.appId,
         title: input.title.trim().slice(0, 60),
-        coinsAmount: Math.round(input.coinsAmount),
-        bonusCoins: Math.max(0, Math.round(input.bonusCoins || 0)),
-        priceCents: Math.round(input.priceCents),
+        coinsAmount: coins,
+        bonusCoins: bonus,
+        priceCents: price,
         isActive: true,
         isPopular: Boolean(input.isPopular),
         sortOrder: 10,
@@ -2377,6 +2428,9 @@ export async function createAppPackage(input: {
 
     return created;
   } catch (error) {
+    if (error instanceof Error && error.message && !error.message.includes('Failed')) {
+      throw error;
+    }
     console.error('Failed to create package:', error);
     throw new Error('تعذر إضافة الباقة الجديدة.', { cause: error });
   }
@@ -2398,14 +2452,26 @@ export async function updateAppPackage(
     if (patch.title !== undefined && patch.title.trim()) {
       updateSet.title = patch.title.trim().slice(0, 60);
     }
-    if (patch.coinsAmount !== undefined && patch.coinsAmount > 0) {
-      updateSet.coinsAmount = Math.round(patch.coinsAmount);
+    if (patch.coinsAmount !== undefined) {
+      const coins = Math.round(Number(patch.coinsAmount));
+      if (!Number.isFinite(coins) || coins < 1 || coins > 100_000_000) {
+        throw new Error('كمية الكوينز في الباقة غير صالحة.');
+      }
+      updateSet.coinsAmount = coins;
     }
-    if (patch.bonusCoins !== undefined && patch.bonusCoins >= 0) {
-      updateSet.bonusCoins = Math.round(patch.bonusCoins);
+    if (patch.bonusCoins !== undefined) {
+      const bonus = Math.round(Number(patch.bonusCoins));
+      if (!Number.isFinite(bonus) || bonus < 0 || bonus > 100_000_000) {
+        throw new Error('كمية البونص غير صالحة.');
+      }
+      updateSet.bonusCoins = bonus;
     }
-    if (patch.priceCents !== undefined && patch.priceCents > 0) {
-      updateSet.priceCents = Math.round(patch.priceCents);
+    if (patch.priceCents !== undefined) {
+      const price = Math.round(Number(patch.priceCents));
+      if (!Number.isFinite(price) || price < 1 || price > 10_000_000) {
+        throw new Error('سعر الباقة غير صالح.');
+      }
+      updateSet.priceCents = price;
     }
     if (patch.isActive !== undefined) {
       updateSet.isActive = Boolean(patch.isActive);
@@ -2423,6 +2489,9 @@ export async function updateAppPackage(
     if (!updated) throw new Error('الباقة غير موجودة.');
     return updated;
   } catch (error) {
+    if (error instanceof Error && error.message && !error.message.includes('Failed')) {
+      throw error;
+    }
     console.error('Failed to update package:', error);
     throw new Error('تعذر تحديث بيانات الباقة.', { cause: error });
   }

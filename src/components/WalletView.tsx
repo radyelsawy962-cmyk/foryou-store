@@ -271,7 +271,7 @@ export function WalletView({
     const file = inputEl.files?.[0];
     if (!file) return;
     try {
-      const optimized = await readAndOptimizeImageFile(file);
+      const optimized = await readAndOptimizeImageFile(file, 'receipt');
       setReceiptImageData(optimized);
       setReceiptFileName(file.name);
     } catch (err: unknown) {

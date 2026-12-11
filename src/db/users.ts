@@ -4,9 +4,11 @@ import { db } from './index.ts';
 import { adminInvitations, users } from './schema.ts';
 import { ensureSeeded } from './seed.ts';
 import {
+  computePasswordVersion,
   hashPassword,
   verifyOwnerSetupSecret,
   verifyPassword,
+  verifyPasswordVersion,
 } from '../lib/local-auth.ts';
 
 export const INITIAL_ADMIN_EMAIL = (
@@ -108,12 +110,14 @@ async function refreshExistingUserOnSignIn(
 export async function getOrCreateUser(
   uid: string,
   email: string,
-  displayName?: string
+  displayName?: string,
+  options?: { emailVerified?: boolean }
 ) {
   try {
     await ensureSeeded();
     const normalizedEmail = email.trim().toLowerCase();
-    const isInitialAdmin = isOwnerEmail(normalizedEmail);
+    const isVerified = options?.emailVerified === true;
+    const isInitialAdmin = isVerified && isOwnerEmail(normalizedEmail);
 
     const existingByUid = await db
       .select()
@@ -125,7 +129,7 @@ export async function getOrCreateUser(
       return refreshExistingUserOnSignIn(existingByUid[0], normalizedEmail, displayName);
     }
 
-    if (normalizedEmail) {
+    if (normalizedEmail && isVerified) {
       const existingByEmail = await db
         .select()
         .from(users)
@@ -196,7 +200,7 @@ export async function getUserByUid(uid: string) {
   }
 }
 
-export async function getUserById(userId: number) {
+export async function getUserById(userId: number, expectedPwv?: string) {
   try {
     await ensureSeeded();
     const rows = await db
@@ -206,6 +210,10 @@ export async function getUserById(userId: number) {
       .limit(1);
     const user = rows[0] ?? null;
     if (!user) return null;
+
+    if (expectedPwv && !verifyPasswordVersion(expectedPwv, user.passwordHash)) {
+      return null;
+    }
 
     const banExpired =
       user.isBanned &&
@@ -232,6 +240,15 @@ export async function getUserById(userId: number) {
     console.error('Failed to query user by id:', error);
     throw new Error('تعذر جلب بيانات المستخدم.', { cause: error });
   }
+}
+
+export async function getUserPasswordVersion(userId: number): Promise<string | undefined> {
+  const [row] = await db
+    .select({ passwordHash: users.passwordHash })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return computePasswordVersion(row?.passwordHash);
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -416,6 +433,76 @@ export async function updateUserPassword(input: {
 
   return toSafeUser(updated);
 }
+
+const TEMP_PASSWORD_CHARSET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+
+function generateReadableTempPassword(length = 10): string {
+  const chars: string[] = [];
+  for (let i = 0; i < length; i++) {
+    const idx = crypto.randomInt(0, TEMP_PASSWORD_CHARSET.length);
+    chars.push(TEMP_PASSWORD_CHARSET[idx]);
+  }
+  return `FY-${chars.slice(0, 5).join('')}-${chars.slice(5).join('')}`;
+}
+
+export async function adminResetUserPassword(input: {
+  actorUserId: number;
+  actorIsOwner: boolean;
+  targetUserId: number;
+  newPassword?: string;
+}) {
+  await ensureSeeded();
+
+  if (!Number.isInteger(input.targetUserId) || input.targetUserId <= 0) {
+    throw new AuthActionError('معرف المستخدم غير صالح.', 400);
+  }
+
+  const [targetRow] = await db
+    .select()
+    .from(users)
+    .where(eq(users.id, input.targetUserId))
+    .limit(1);
+
+  if (!targetRow) {
+    throw new AuthActionError('لم يتم العثور على حساب العميل.', 404);
+  }
+
+  if (isOwnerEmail(targetRow.email)) {
+    throw new AuthActionError('لا يمكن تغيير كلمة مرور مالك المنصة من قائمة العملاء.', 403);
+  }
+
+  if (targetRow.id === input.actorUserId) {
+    throw new AuthActionError('لتغيير كلمة مرور حسابك الشخصي، استخدم صفحة «حسابي».', 400);
+  }
+
+  if (!input.actorIsOwner && targetRow.role === 'admin') {
+    throw new AuthActionError('يمكن لمالك المنصة فقط إعادة تعيين كلمة مرور المديرين.', 403);
+  }
+
+  let plainTempPassword: string;
+  if (typeof input.newPassword === 'string' && input.newPassword.trim().length > 0) {
+    const trimmed = input.newPassword.trim();
+    if (trimmed.length < 6 || trimmed.length > 128) {
+      throw new AuthActionError('كلمة المرور المؤقتة يجب أن تكون 6 أحرف على الأقل (حتى 128 حرفاً).', 400);
+    }
+    plainTempPassword = trimmed;
+  } else {
+    plainTempPassword = generateReadableTempPassword(10);
+  }
+
+  const passwordHash = hashPassword(plainTempPassword);
+  const [updated] = await db
+    .update(users)
+    .set({ passwordHash })
+    .where(eq(users.id, targetRow.id))
+    .returning();
+
+  return {
+    user: toSafeUser(updated),
+    temporaryPassword: plainTempPassword,
+  };
+}
+
 
 export async function getPendingAdminInvitationsForUser(targetUserId: number) {
   try {

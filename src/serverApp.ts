@@ -10,7 +10,9 @@ import {
 } from './middleware/auth.ts';
 import {
   AuthActionError,
+  adminResetUserPassword,
   getPendingAdminInvitationsForUser,
+  getUserPasswordVersion,
   loginLocalUser,
   registerLocalUser,
   updateUserPassword,
@@ -101,10 +103,25 @@ app.use(
   })
 );
 
-function createRateLimiter(maxRequests: number, windowMs: number) {
+function getClientIp(req: AuthRequest): string {
+  const nfIp = req.headers['x-nf-client-connection-ip'];
+  if (typeof nfIp === 'string' && nfIp.trim()) {
+    return nfIp.trim();
+  }
+  if (Array.isArray(nfIp) && nfIp[0]?.trim()) {
+    return nfIp[0].trim();
+  }
+  return req.ip || 'unknown';
+}
+
+function createRateLimiter(
+  maxRequests: number,
+  windowMs: number,
+  keyExtractor?: (req: AuthRequest) => string
+) {
   const buckets = new Map<string, { count: number; resetAt: number }>();
   return (req: AuthRequest, res: express.Response, next: express.NextFunction) => {
-    const key = req.ip || 'unknown';
+    const key = keyExtractor ? keyExtractor(req) : getClientIp(req);
     const now = Date.now();
     const current = buckets.get(key);
     if (!current || now >= current.resetAt) {
@@ -128,6 +145,11 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
 
 const publicLookupLimiter = createRateLimiter(30, 60_000);
 const authEndpointLimiter = createRateLimiter(20, 10 * 60_000);
+const loginAccountLimiter = createRateLimiter(12, 15 * 60_000, (req) => {
+  const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  return rawEmail ? `acct:${rawEmail}` : `ip:${getClientIp(req)}`;
+});
+const mutationLimiter = createRateLimiter(30, 60_000);
 
 // Health check
 app.get('/api/health', (_req, res) => {
@@ -144,10 +166,12 @@ app.post('/api/auth/register', authEndpointLimiter, async (req, res) => {
       displayName: typeof displayName === 'string' ? displayName : undefined,
       ownerSetupCode: typeof ownerSetupCode === 'string' ? ownerSetupCode : undefined,
     });
+    const pwv = await getUserPasswordVersion(user.id);
     const token = signLocalSessionToken({
       uid: user.uid,
       userId: user.id,
       email: user.email,
+      pwv,
     });
     const pendingInvitations = user.isBanned
       ? []
@@ -172,17 +196,19 @@ app.post('/api/auth/register', authEndpointLimiter, async (req, res) => {
 });
 
 // Login with Email + Password (works independently on Netlify & Supabase)
-app.post('/api/auth/login', authEndpointLimiter, async (req, res) => {
+app.post('/api/auth/login', authEndpointLimiter, loginAccountLimiter, async (req, res) => {
   try {
     const { email, password } = req.body ?? {};
     const user = await loginLocalUser({
       email: typeof email === 'string' ? email : '',
       password: typeof password === 'string' ? password : '',
     });
+    const pwv = await getUserPasswordVersion(user.id);
     const token = signLocalSessionToken({
       uid: user.uid,
       userId: user.id,
       email: user.email,
+      pwv,
     });
     const pendingInvitations = user.isBanned
       ? []
@@ -207,7 +233,7 @@ app.post('/api/auth/login', authEndpointLimiter, async (req, res) => {
 });
 
 // Set or update account password while signed in
-app.post('/api/account/password', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/account/password', authEndpointLimiter, requireAuth, async (req: AuthRequest, res) => {
   try {
     if (!req.dbUser) {
       return res.status(401).json({ error: 'غير مصرح.' });
@@ -218,11 +244,19 @@ app.post('/api/account/password', requireAuth, async (req: AuthRequest, res) => 
       currentPassword: typeof currentPassword === 'string' ? currentPassword : undefined,
       newPassword: typeof newPassword === 'string' ? newPassword : '',
     });
+    const pwv = await getUserPasswordVersion(updatedUser.id);
+    const refreshedToken = signLocalSessionToken({
+      uid: updatedUser.uid,
+      userId: updatedUser.id,
+      email: updatedUser.email,
+      pwv,
+    });
     const pendingInvitations = updatedUser.isBanned
       ? []
       : await getPendingAdminInvitationsForUser(updatedUser.id);
     res.json({
       ok: true,
+      token: refreshedToken,
       user: {
         ...updatedUser,
         pendingInvitations,
@@ -397,7 +431,7 @@ app.get('/api/support/my', requireAuth, async (req: AuthRequest, res) => {
 });
 
 // Submit a new wallet deposit request
-app.post('/api/wallet/deposits', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/wallet/deposits', mutationLimiter, requireAuth, async (req: AuthRequest, res) => {
   try {
     if (!req.dbUser) {
       return res.status(401).json({ error: 'غير مصرح.' });
@@ -465,6 +499,7 @@ app.get('/api/storefront/music', async (req, res) => {
     const range = req.headers.range;
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Disposition', 'inline');
 
     if (range) {
       const match = range.match(/^bytes=(\d*)-(\d*)$/);
@@ -521,7 +556,7 @@ app.post('/api/verify-id', publicLookupLimiter, async (req, res) => {
 });
 
 // Create a top-up order
-app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
+app.post('/api/orders', mutationLimiter, optionalAuth, async (req: AuthRequest, res) => {
   try {
     if (req.dbUser?.isBanned) {
       return res.status(403).json({ error: formatBanErrorMessage(req.dbUser) });
@@ -1152,6 +1187,43 @@ app.post('/api/admin/users/wallet', requireAdmin, async (req: AuthRequest, res) 
   }
 });
 
+// Admin issue temporary password for customer recovery (returns temporaryPassword once, never stores plaintext)
+app.post(
+  '/api/admin/users/:id/password',
+  requireAdmin,
+  mutationLimiter,
+  async (req: AuthRequest, res) => {
+    try {
+      if (!req.dbUser) {
+        return res.status(401).json({ error: 'غير مصرح.' });
+      }
+      const targetUserId = Number(req.params.id);
+      if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+        return res.status(400).json({ error: 'معرف العميل غير صالح.' });
+      }
+      const { newPassword } = req.body ?? {};
+      const result = await adminResetUserPassword({
+        actorUserId: req.dbUser.id,
+        actorIsOwner: req.dbUser.isOwner,
+        targetUserId,
+        newPassword: typeof newPassword === 'string' ? newPassword : undefined,
+      });
+      res.json({
+        ok: true,
+        user: result.user,
+        temporaryPassword: result.temporaryPassword,
+      });
+    } catch (error: unknown) {
+      if (error instanceof AuthActionError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      const msg =
+        error instanceof Error ? error.message : 'تعذر تعيين كلمة مرور مؤقتة للعميل.';
+      res.status(400).json({ error: msg });
+    }
+  }
+);
+
 // Owner-only Admin Team management
 app.post('/api/admin/team/invite', requireOwner, async (req: AuthRequest, res) => {
   try {
@@ -1327,7 +1399,7 @@ app.post('/api/admin/orders/:id/sync-supplier', requireAdmin, async (req, res) =
 });
 
 // Signed / Secret-Verified Webhook for Distributor Status Updates
-app.post('/api/webhooks/supplier', async (req, res) => {
+app.post('/api/webhooks/supplier', mutationLimiter, async (req, res) => {
   try {
     const rawBody = (req as AuthRequest & { rawBody?: string }).rawBody || '';
     const body =

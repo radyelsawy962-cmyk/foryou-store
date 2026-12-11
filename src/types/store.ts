@@ -358,6 +358,7 @@ export interface AdminCustomerSummary {
   displayName: string | null;
   role: string;
   walletBalanceCents: number;
+  hasPassword?: boolean;
   isOwner: boolean;
   isBanned: boolean;
   bannedUntil: string | null;

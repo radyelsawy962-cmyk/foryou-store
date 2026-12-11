@@ -239,16 +239,16 @@ export function Header({
   return (
     <header className="sticky top-0 z-40 w-full">
       <div className="shimmer-surface bg-gradient-to-l from-[#1C123B]/95 via-[#2A1759]/95 to-[#150F2B]/95 backdrop-blur-xl border-b border-purple-300/20 rounded-b-2xl sm:rounded-b-3xl shadow-[0_10px_35px_-12px_rgba(139,92,246,0.45)] pt-[env(safe-area-inset-top)]">
-        <div className="max-w-6xl mx-auto px-2.5 sm:px-6 h-14 sm:h-[68px] flex items-center justify-between gap-1.5 sm:gap-5">
+        <div className="max-w-6xl mx-auto px-2.5 sm:px-6 h-14 sm:h-[68px] flex items-center justify-between gap-2 sm:gap-5 overflow-hidden">
           {/* Zone 1: Custom Logo + Brand Wordmark */}
           <button
             type="button"
             onClick={() => handleLink('/')}
-            className="flex items-center gap-2 sm:gap-3.5 min-w-0 shrink cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] rounded-xl py-1"
+            className="flex items-center gap-1.5 sm:gap-3.5 min-w-0 flex-1 md:flex-initial overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] rounded-xl py-1"
           >
-            <BrandLogo sizeClass="w-8 h-8 min-[380px]:w-9 min-[380px]:h-9 sm:w-12 sm:h-12 shrink-0" />
-            <div className="text-right leading-tight min-w-0">
-              <div className="font-display text-xs min-[360px]:text-[13px] min-[410px]:text-base sm:text-xl font-extrabold tracking-tight text-white whitespace-nowrap">
+            <BrandLogo sizeClass="w-7 h-7 min-[360px]:w-8 min-[360px]:h-8 sm:w-12 sm:h-12 shrink-0" />
+            <div className="text-right leading-tight min-w-0 overflow-hidden">
+              <div className="font-display text-[12px] min-[360px]:text-[13px] min-[420px]:text-base sm:text-xl font-extrabold tracking-tight text-white truncate">
                 FOR <span className="text-[#C4B5FD]">YOU</span>{' '}
                 <span className="text-[#FACC15]">STORE</span>
               </div>
@@ -340,16 +340,16 @@ export function Header({
                     ? 'إيقاف الموسيقى'
                     : 'تشغيل الموسيقى'
                 }
-                className={`w-7 h-7 min-[390px]:w-8 min-[390px]:h-8 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center transition-all cursor-pointer ${
+                className={`hidden sm:flex w-9 h-9 sm:w-10 sm:h-10 rounded-xl border items-center justify-center transition-all cursor-pointer shrink-0 ${
                   musicState.isPlaying && !musicState.isMuted
                     ? 'bg-[#FACC15]/18 border-[#FACC15]/55 text-[#FACC15] shadow-[0_0_12px_rgba(250,204,21,0.28)]'
                     : 'bg-white/10 hover:bg-white/18 border-white/15 text-slate-300'
                 }`}
               >
                 {musicState.isPlaying && !musicState.isMuted ? (
-                  <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <Volume2 className="w-4 h-4" />
                 ) : (
-                  <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <VolumeX className="w-4 h-4" />
                 )}
               </button>
             )}
@@ -855,6 +855,31 @@ export function Header({
               className="w-full text-right px-3 py-2.5 rounded-lg text-sm font-medium text-[#FACC15] hover:bg-white/5 block cursor-pointer"
             >
               لوحة الإدارة
+            </button>
+          )}
+          {musicState.isEnabled && (
+            <button
+              type="button"
+              onClick={() => ambientMusic.toggle()}
+              className="w-full text-right px-3 py-2.5 rounded-lg text-sm font-medium text-slate-200 hover:bg-white/5 flex items-center justify-between cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                {musicState.isPlaying && !musicState.isMuted ? (
+                  <Volume2 className="w-4 h-4 text-[#FACC15]" />
+                ) : (
+                  <VolumeX className="w-4 h-4 text-slate-400" />
+                )}
+                <span>موسيقى الخلفية</span>
+              </span>
+              <span
+                className={`text-xs font-bold ${
+                  musicState.isPlaying && !musicState.isMuted
+                    ? 'text-[#FACC15]'
+                    : 'text-slate-400'
+                }`}
+              >
+                {musicState.isPlaying && !musicState.isMuted ? 'قيد التشغيل' : 'متوقفة'}
+              </span>
             </button>
           )}
           <div className="pt-2 px-2">

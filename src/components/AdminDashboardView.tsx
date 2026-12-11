@@ -10,6 +10,7 @@ import {
   Edit3,
   Eye,
   ImagePlus,
+  KeyRound,
   ListOrdered,
   Loader2,
   Lock,
@@ -72,7 +73,10 @@ import {
   formatPriceUsd,
 } from '../utils/format';
 import { ambientMusic, readAudioFileAsDataUrl } from '../utils/backgroundMusic';
-import { readAndOptimizeImageFile } from '../utils/imageUpload';
+import {
+  type ImageUploadPreset,
+  readAndOptimizeImageFile,
+} from '../utils/imageUpload';
 import { AppArtwork } from './AppArtwork';
 import { AdminFramesSectionsPanel } from './AdminFramesSectionsPanel';
 import { AdminSupplierPanel } from './AdminSupplierPanel';
@@ -192,6 +196,18 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
     useState<Exclude<BanDuration, 'unban'>>('1w');
   const [modalBanReason, setModalBanReason] = useState('');
   const [copiedUserCode, setCopiedUserCode] = useState<string | null>(null);
+  const [resetPwModalUser, setResetPwModalUser] =
+    useState<AdminCustomerSummary | null>(null);
+  const [resetPwCustomInput, setResetPwCustomInput] = useState('');
+  const [resetPwBusy, setResetPwBusy] = useState(false);
+  const [issuedTempPwResult, setIssuedTempPwResult] = useState<{
+    email: string;
+    platformCode: string | null;
+    temporaryPassword: string;
+  } | null>(null);
+  const [copiedTempPw, setCopiedTempPw] = useState(false);
+  const [uploadingImageKey, setUploadingImageKey] = useState<string | null>(null);
+  const [appImageDirty, setAppImageDirty] = useState(false);
 
   // Admin Team Invitation state (up to 10)
   const [invitePlatformCode, setInvitePlatformCode] = useState('');
@@ -632,6 +648,51 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
       );
     } finally {
       setBanningBusy(false);
+    }
+  };
+
+  const handleAdminResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetPwModalUser) return;
+    const trimmed = resetPwCustomInput.trim();
+    if (trimmed.length > 0 && trimmed.length < 6) {
+      setError('كلمة المرور المؤقتة يجب أن تكون 6 أحرف على الأقل.');
+      return;
+    }
+
+    setResetPwBusy(true);
+    setError(null);
+    try {
+      const token = await getToken();
+      if (!token) return;
+      const res = await fetch(`/api/admin/users/${resetPwModalUser.id}/password`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          ...(trimmed ? { newPassword: trimmed } : {}),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'تعذر تعيين كلمة مرور مؤقتة للعميل.');
+        return;
+      }
+      setIssuedTempPwResult({
+        email: resetPwModalUser.email,
+        platformCode: resetPwModalUser.platformCode,
+        temporaryPassword: data.temporaryPassword,
+      });
+      setCopiedTempPw(false);
+      setResetPwCustomInput('');
+      await fetchOverview();
+      notify('تم إصدار كلمة مرور مؤقتة مشفّرة للعميل بنجاح.');
+    } catch {
+      setError('تعذر الاتصال بالخادم أثناء تعيين كلمة المرور.');
+    } finally {
+      setResetPwBusy(false);
     }
   };
 
@@ -1132,18 +1193,30 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
 
   const handleFileUploadToSetter = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    setter: (dataUrl: string) => void
+    setter: (dataUrl: string) => void,
+    options?: {
+      preset?: ImageUploadPreset;
+      key?: string;
+      onDone?: () => void;
+    }
   ) => {
     setError(null);
     const inputEl = e.currentTarget;
     const file = inputEl.files?.[0];
     if (!file) return;
+    const uploadKey = options?.key ?? 'default';
+    setUploadingImageKey(uploadKey);
     try {
-      const dataUrl = await readAndOptimizeImageFile(file);
+      const dataUrl = await readAndOptimizeImageFile(
+        file,
+        options?.preset ?? 'icon'
+      );
       setter(dataUrl);
+      options?.onDone?.();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'تعذر قراءة الصورة.');
     } finally {
+      setUploadingImageKey((prev) => (prev === uploadKey ? null : prev));
       inputEl.value = '';
     }
   };
@@ -1185,7 +1258,7 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
           minCoins: minCoinsNum,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error || 'تعذر إضافة التطبيق.');
         return;
@@ -1202,6 +1275,8 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
       await fetchOverview();
       onCatalogUpdated();
       notify('تمت إضافة التطبيق الجديد إلى المتجر.');
+    } catch {
+      setError('حدث خطأ في الاتصال أو حجم الصورة كبير جداً. حاول مرة أخرى.');
     } finally {
       setSavingNewApp(false);
     }
@@ -1259,6 +1334,7 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
   };
 
   const startEditingApp = (app: StoreApp) => {
+    setAppImageDirty(false);
     if (editingAppId === app.id) {
       setEditingAppId(null);
       setAppDraft(null);
@@ -1331,16 +1407,19 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
           sortOrder: Number(appDraft.sortOrder) || 0,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error || 'تعذر حفظ تعديلات التطبيق.');
         return;
       }
       setEditingAppId(null);
       setAppDraft(null);
+      setAppImageDirty(false);
       await fetchOverview();
       onCatalogUpdated();
-      notify('تم حفظ تعديلات التطبيق والتسعير بنجاح.');
+      notify('تم حفظ تعديلات التطبيق والصورة بنجاح.');
+    } catch {
+      setError('تعذر الاتصال بالخادم أثناء حفظ التطبيق. تحقق من الإنترنت وحاول مجدداً.');
     } finally {
       setSavingAppId(null);
     }
@@ -3495,13 +3574,23 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
                   </div>
                   <div className="flex items-center gap-2">
                     <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#8B5CF6]/25 hover:bg-[#8B5CF6]/40 border border-[#8B5CF6]/50 text-xs text-white cursor-pointer">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>رفع صورة</span>
+                      {uploadingImageKey === 'new-app-icon' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FACC15]" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {uploadingImageKey === 'new-app-icon' ? 'جاري تجهيز الصورة...' : 'رفع صورة'}
+                      </span>
                       <input
                         type="file"
                         accept="image/*"
+                        disabled={uploadingImageKey === 'new-app-icon'}
                         onChange={(e) => {
-                          void handleFileUploadToSetter(e, setNewAppImageUrl);
+                          void handleFileUploadToSetter(e, setNewAppImageUrl, {
+                            preset: 'icon',
+                            key: 'new-app-icon',
+                          });
                         }}
                         className="sr-only"
                       />
@@ -3890,21 +3979,42 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
                             className="w-20 h-20"
                           />
                           <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#8B5CF6]/25 hover:bg-[#8B5CF6]/40 border border-[#8B5CF6]/50 text-xs text-white cursor-pointer">
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>تغيير الصورة</span>
+                            {uploadingImageKey === `app-edit-${app.id}` ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FACC15]" />
+                            ) : (
+                              <Upload className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {uploadingImageKey === `app-edit-${app.id}`
+                                ? 'جاري ضغط الصورة...'
+                                : 'تغيير الصورة'}
+                            </span>
                             <input
                               type="file"
                               accept="image/*"
+                              disabled={uploadingImageKey === `app-edit-${app.id}`}
                               onChange={(e) => {
-                                void handleFileUploadToSetter(e, (url) =>
-                                  setAppDraft((prev) =>
-                                    prev ? { ...prev, imageUrl: url } : null
-                                  )
+                                void handleFileUploadToSetter(
+                                  e,
+                                  (url) =>
+                                    setAppDraft((prev) =>
+                                      prev ? { ...prev, imageUrl: url } : null
+                                    ),
+                                  {
+                                    preset: 'icon',
+                                    key: `app-edit-${app.id}`,
+                                    onDone: () => setAppImageDirty(true),
+                                  }
                                 );
                               }}
                               className="sr-only"
                             />
                           </label>
+                          {appImageDirty && (
+                            <span className="text-[11px] font-medium text-emerald-300 leading-snug">
+                              تم تجهيز الصورة الجديدة — اضغط «حفظ التعديلات» بالأسفل.
+                            </span>
+                          )}
                         </div>
 
                         <div className="md:col-span-9 grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -4045,10 +4155,18 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
                       <div className="flex items-center gap-2">
                         <button
                           type="submit"
-                          disabled={savingAppId === app.id}
-                          className="px-4 py-2 rounded-lg bg-[#FACC15] text-[#07070D] font-bold text-xs cursor-pointer"
+                          disabled={
+                            savingAppId === app.id ||
+                            uploadingImageKey === `app-edit-${app.id}`
+                          }
+                          className="px-4 py-2 rounded-lg bg-[#FACC15] text-[#07070D] font-bold text-xs cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
                         >
-                          {savingAppId === app.id ? 'جاري الحفظ...' : 'حفظ التعديلات'}
+                          {savingAppId === app.id && (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          )}
+                          <span>
+                            {savingAppId === app.id ? 'جاري الحفظ...' : 'حفظ التعديلات'}
+                          </span>
                         </button>
                       </div>
                     </form>
@@ -4360,7 +4478,10 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
                         type="file"
                         accept="image/*"
                         onChange={(e) => {
-                          void handleFileUploadToSetter(e, setNewBannerImageUrl);
+                          void handleFileUploadToSetter(e, setNewBannerImageUrl, {
+                            preset: 'banner',
+                            key: 'new-banner',
+                          });
                         }}
                         className="sr-only"
                       />
@@ -4647,10 +4768,13 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
                               type="file"
                               accept="image/*"
                               onChange={(e) => {
-                                void handleFileUploadToSetter(e, (url) =>
-                                  setBannerDraft((prev) =>
-                                    prev ? { ...prev, imageUrl: url } : null
-                                  )
+                                void handleFileUploadToSetter(
+                                  e,
+                                  (url) =>
+                                    setBannerDraft((prev) =>
+                                      prev ? { ...prev, imageUrl: url } : null
+                                    ),
+                                  { preset: 'banner', key: `banner-${b.id}` }
                                 );
                               }}
                               className="sr-only"
@@ -4755,8 +4879,11 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
                     type="file"
                     accept="image/*"
                     onChange={(e) => {
-                      void handleFileUploadToSetter(e, (url) =>
-                        setSettingsDraft((prev) => ({ ...prev, entryCardImageUrl: url }))
+                      void handleFileUploadToSetter(
+                        e,
+                        (url) =>
+                          setSettingsDraft((prev) => ({ ...prev, entryCardImageUrl: url })),
+                        { preset: 'banner', key: 'entry-card' }
                       );
                     }}
                     className="sr-only"
@@ -5143,6 +5270,19 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
       {/* TAB 4: USERS, PLATFORM IDS & BAN MANAGEMENT */}
       {activeTab === 'customers' && (
         <section className="space-y-6">
+          {/* Security & Customer Password Recovery Notice */}
+          <div className="rounded-2xl bg-purple-500/10 border border-purple-400/25 p-4 flex items-start gap-3 text-xs sm:text-sm text-purple-100">
+            <ShieldCheck className="w-5 h-5 text-[#FACC15] shrink-0 mt-0.5" />
+            <div className="space-y-1 leading-relaxed">
+              <p className="font-bold text-white">
+                استعادة دخول العملاء بأمان (بدون حفظ كلمات مرور نصية)
+              </p>
+              <p className="text-slate-300 text-xs">
+                حمايةً لحسابات عملائك، لا تُحفظ كلمات المرور بصيغة نصية ظاهرة في النظام. إذا نسي أي عميل كلمة مروره وتواصل معك، اضغط زر <strong className="text-[#FACC15]">«كلمة مرور مؤقتة»</strong> بجانب اسمه لإصدار كلمة مرور مؤقتة جديدة فوراً وإرسالها له.
+              </p>
+            </div>
+          </div>
+
           {/* Quick Ban by User Platform ID */}
           <form
             onSubmit={(e) => {
@@ -5349,34 +5489,52 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
                           <td className="py-3.5 px-4 whitespace-nowrap">
                             {!canBanThisUser ? (
                               <span className="text-xs text-slate-500">محمي</span>
-                            ) : c.isBanned ? (
-                              <button
-                                type="button"
-                                disabled={banningBusy}
-                                onClick={() => {
-                                  void handleApplyBan({
-                                    targetUserId: c.id,
-                                    duration: 'unban',
-                                  });
-                                }}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-semibold cursor-pointer"
-                              >
-                                <Unlock className="w-3.5 h-3.5" />
-                                <span>فك الحظر</span>
-                              </button>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setBanModalUser(c);
-                                  setModalBanDuration('1w');
-                                  setModalBanReason('');
-                                }}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-semibold cursor-pointer"
-                              >
-                                <Ban className="w-3.5 h-3.5" />
-                                <span>حظر المستخدم</span>
-                              </button>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setResetPwModalUser(c);
+                                    setResetPwCustomInput('');
+                                    setIssuedTempPwResult(null);
+                                    setCopiedTempPw(false);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#8B5CF6]/18 hover:bg-[#8B5CF6]/30 border border-[#8B5CF6]/45 text-purple-200 text-xs font-semibold cursor-pointer"
+                                >
+                                  <KeyRound className="w-3.5 h-3.5 text-[#FACC15]" />
+                                  <span>كلمة مرور مؤقتة</span>
+                                </button>
+
+                                {c.isBanned ? (
+                                  <button
+                                    type="button"
+                                    disabled={banningBusy}
+                                    onClick={() => {
+                                      void handleApplyBan({
+                                        targetUserId: c.id,
+                                        duration: 'unban',
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-semibold cursor-pointer"
+                                  >
+                                    <Unlock className="w-3.5 h-3.5" />
+                                    <span>فك الحظر</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setBanModalUser(c);
+                                      setModalBanDuration('1w');
+                                      setModalBanReason('');
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-semibold cursor-pointer"
+                                  >
+                                    <Ban className="w-3.5 h-3.5" />
+                                    <span>حظر المستخدم</span>
+                                  </button>
+                                )}
+                              </div>
                             )}
                           </td>
                         </tr>
@@ -5801,6 +5959,143 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
           onNotify={notify}
           onError={setError}
         />
+      )}
+
+      {/* Temporary Password Recovery Modal */}
+      {resetPwModalUser && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          onClick={() => {
+            setResetPwModalUser(null);
+            setIssuedTempPwResult(null);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#12121F] border border-[#8B5CF6]/45 rounded-2xl p-6 max-w-md w-full space-y-4 modal-pop"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-white font-bold text-base">
+                <KeyRound className="w-5 h-5 text-[#FACC15]" />
+                <span>إصدار كلمة مرور مؤقتة للعميل</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setResetPwModalUser(null);
+                  setIssuedTempPwResult(null);
+                }}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-[#07070D] border border-white/10 p-3 text-xs space-y-1">
+              <p className="text-white font-semibold">
+                {resetPwModalUser.displayName || 'مستخدم'}
+              </p>
+              {resetPwModalUser.platformCode && (
+                <p className="text-[#FACC15] font-mono-tabular">
+                  {resetPwModalUser.platformCode}
+                </p>
+              )}
+              <p className="text-slate-400 font-mono-tabular">{resetPwModalUser.email}</p>
+            </div>
+
+            {issuedTempPwResult ? (
+              <div className="space-y-4">
+                <div className="rounded-xl bg-emerald-500/12 border border-emerald-400/40 p-4 space-y-2.5 text-xs">
+                  <p className="font-bold text-emerald-200">
+                    تم تعيين كلمة المرور المؤقتة بنجاح!
+                  </p>
+                  <div className="rounded-lg bg-[#07070D] border border-white/15 px-3 py-2.5 flex items-center justify-between gap-2">
+                    <span
+                      dir="ltr"
+                      className="font-mono-tabular text-sm font-bold text-[#FACC15] select-all"
+                    >
+                      {issuedTempPwResult.temporaryPassword}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const textToCopy = `بيانات الدخول المؤقتة لمنصة FOR YOU STORE:\nالبريد: ${issuedTempPwResult.email}\nكلمة المرور المؤقتة: ${issuedTempPwResult.temporaryPassword}`;
+                        void navigator.clipboard.writeText(textToCopy);
+                        setCopiedTempPw(true);
+                        setTimeout(() => setCopiedTempPw(false), 2500);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FACC15] text-[#07070D] font-bold text-xs cursor-pointer shrink-0"
+                    >
+                      {copiedTempPw ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedTempPw ? 'تم النسخ' : 'نسخ للعميل'}</span>
+                    </button>
+                  </div>
+                  <p className="text-slate-300 leading-relaxed">
+                    انسخ البيانات وأرسلها للعميل الآن. لن تظهر كلمة المرور مجدداً بعد إغلاق هذه النافذة حفاظاً على أمان الحساب.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetPwModalUser(null);
+                    setIssuedTempPwResult(null);
+                  }}
+                  className="w-full h-10 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer"
+                >
+                  إغلاق
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleAdminResetPassword} className="space-y-4">
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1.5">
+                    كلمة مرور مؤقتة مخصصة (اتركه فارغاً للتوليد التلقائي الآمن)
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    minLength={6}
+                    maxLength={128}
+                    value={resetPwCustomInput}
+                    onChange={(e) => setResetPwCustomInput(e.target.value)}
+                    placeholder="اتركه فارغاً لتوليد رمز تلقائي قوي"
+                    className="w-full h-10 px-3 rounded-xl bg-[#07070D] border border-white/15 text-white font-mono-tabular text-sm"
+                  />
+                </div>
+
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  عند التأكيد، تُلغى الجلسات السابقة لهذا العميل ويمكنه الدخول فوراً بالبريد وكلمة المرور المؤقتة ثم تغييرها من صفحة «حسابي».
+                </p>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetPwModalUser(null);
+                      setIssuedTempPwResult(null);
+                    }}
+                    className="px-4 py-2 rounded-xl border border-white/15 text-slate-300 text-xs cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={resetPwBusy}
+                    className="px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-amber-300 text-[#07070D] font-bold text-xs cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                  >
+                    {resetPwBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{resetPwBusy ? 'جاري الإصدار...' : 'إصدار كلمة المرور'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Ban User Modal */}
