@@ -23,6 +23,8 @@ import {
   adminDeleteVerifiedAppAccount,
   adminUpsertVerifiedAppAccount,
   applyUserBan,
+  backfillUncostedOrdersFromCurrentRates,
+  bulkUpdateAppsProfitMargins,
   cancelAdminInvitation,
   createAppFrame,
   createAppPackage,
@@ -60,10 +62,12 @@ import {
   updateAppCoinVault,
   updateAppFrame,
   updateAppPackage,
+  updateAppProfitConfig,
   updateCustomSection,
   updateCustomSectionItem,
   updateDepositMethod,
   updateMainStoreSettings,
+  updateOrderCostSnapshot,
   updateOrderStatus,
   updateStoreApp,
   updateStoreBanner,
@@ -660,7 +664,7 @@ app.get('/api/admin/overview', requireAdmin, async (req: AuthRequest, res) => {
   }
 });
 
-app.patch('/api/admin/orders/:id', requireAdmin, mutationLimiter, async (req, res) => {
+app.patch('/api/admin/orders/:id', requireAdmin, mutationLimiter, async (req: AuthRequest, res) => {
   try {
     const orderId = parsePositiveIntId(req.params.id);
     const { status, adminNote } = req.body ?? {};
@@ -672,7 +676,11 @@ app.patch('/api/admin/orders/:id', requireAdmin, mutationLimiter, async (req, re
       status,
       typeof adminNote === 'string' ? adminNote : undefined
     );
-    res.json({ order: updated });
+    if (req.dbUser?.isOwner) {
+      return res.json({ order: updated });
+    }
+    const { costCentsSnapshot: _c, profitCentsSnapshot: _p, ...safeOrder } = updated;
+    res.json({ order: safeOrder });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'تعذر تحديث حالة الطلب.';
     res.status(400).json({ error: msg });
@@ -1395,13 +1403,17 @@ app.post('/api/admin/suppliers/:id/test', requireAdmin, async (req, res) => {
   }
 });
 
-app.post('/api/admin/orders/:id/dispatch', requireAdmin, async (req, res) => {
+app.post('/api/admin/orders/:id/dispatch', requireAdmin, async (req: AuthRequest, res) => {
   try {
-    const orderId = Number(req.params.id);
-    if (!Number.isInteger(orderId)) {
+    const orderId = parsePositiveIntId(req.params.id);
+    if (!orderId) {
       return res.status(400).json({ error: 'معرف الطلب غير صالح.' });
     }
     const order = await dispatchOrderToSupplier(orderId, { isAuto: false });
+    if (order && !req.dbUser?.isOwner) {
+      const { costCentsSnapshot: _c, profitCentsSnapshot: _p, ...safeOrder } = order;
+      return res.json({ order: safeOrder });
+    }
     res.json({ order });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'تعذر إرسال الطلب للموزع.';
@@ -1409,16 +1421,91 @@ app.post('/api/admin/orders/:id/dispatch', requireAdmin, async (req, res) => {
   }
 });
 
-app.post('/api/admin/orders/:id/sync-supplier', requireAdmin, async (req, res) => {
+app.post('/api/admin/orders/:id/sync-supplier', requireAdmin, async (req: AuthRequest, res) => {
   try {
-    const orderId = Number(req.params.id);
-    if (!Number.isInteger(orderId)) {
+    const orderId = parsePositiveIntId(req.params.id);
+    if (!orderId) {
       return res.status(400).json({ error: 'معرف الطلب غير صالح.' });
     }
     const order = await syncOrderWithSupplier(orderId);
+    if (order && !req.dbUser?.isOwner) {
+      const { costCentsSnapshot: _c, profitCentsSnapshot: _p, ...safeOrder } = order;
+      return res.json({ order: safeOrder });
+    }
     res.json({ order });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'تعذر تحديث حالة الطلب من الموزع.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Owner-only Profit Margin, Wholesale Cost & Tiered Pricing API
+app.patch('/api/admin/profits/app/:id', requireOwner, mutationLimiter, async (req, res) => {
+  try {
+    const appId = parsePositiveIntId(req.params.id);
+    if (!appId) {
+      return res.status(400).json({ error: 'معرف التطبيق غير صالح.' });
+    }
+    const body = req.body ?? {};
+    const updated = await updateAppProfitConfig(appId, {
+      costRatePriceCents: Number(body.costRatePriceCents ?? 0),
+      profitMarginBps: Number(body.profitMarginBps ?? 0),
+      tieredPricingEnabled: Boolean(body.tieredPricingEnabled),
+      profitTiers: Array.isArray(body.profitTiers) ? body.profitTiers : [],
+      syncSellRate: Boolean(body.syncSellRate),
+      syncPackages: Boolean(body.syncPackages),
+      backfillUncostedOrders: Boolean(body.backfillUncostedOrders),
+    });
+    res.json({ app: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر حفظ إعدادات الربح والشرائح.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.post('/api/admin/profits/bulk', requireOwner, mutationLimiter, async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const result = await bulkUpdateAppsProfitMargins({
+      profitMarginBps: Number(body.profitMarginBps ?? 0),
+      tieredPricingEnabled:
+        body.tieredPricingEnabled !== undefined ? Boolean(body.tieredPricingEnabled) : undefined,
+      profitTiers: Array.isArray(body.profitTiers) ? body.profitTiers : undefined,
+      applyTiersToo: Boolean(body.applyTiersToo),
+      syncSellRate: Boolean(body.syncSellRate),
+      syncPackages: Boolean(body.syncPackages),
+      appIds: Array.isArray(body.appIds)
+        ? body.appIds.map(Number).filter((n: number) => Number.isInteger(n) && n > 0)
+        : undefined,
+    });
+    res.json(result);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تطبيق نسبة الربح على التطبيقات.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.patch('/api/admin/profits/orders/:id', requireOwner, mutationLimiter, async (req, res) => {
+  try {
+    const orderId = parsePositiveIntId(req.params.id);
+    if (!orderId) {
+      return res.status(400).json({ error: 'معرف الطلب غير صالح.' });
+    }
+    const costCents = Number(req.body?.costCents);
+    const updated = await updateOrderCostSnapshot(orderId, costCents);
+    res.json({ order: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث تكلفة الطلب.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.post('/api/admin/profits/backfill', requireOwner, mutationLimiter, async (_req, res) => {
+  try {
+    const result = await backfillUncostedOrdersFromCurrentRates();
+    res.json(result);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر احتساب تكلفة الطلبات السابقة.';
     res.status(400).json({ error: msg });
   }
 });

@@ -35,6 +35,19 @@ export interface PackageItem {
   sortOrder: number;
 }
 
+export interface PublicPriceTier {
+  minCoins: number;
+  sellRatePriceCents: number;
+  label?: string;
+}
+
+export interface ProfitTierRule {
+  minCoins: number;
+  marginBps: number;
+  sellRatePriceCents?: number | null;
+  label?: string;
+}
+
 export interface StoreApp {
   id: number;
   slug: string;
@@ -50,6 +63,11 @@ export interface StoreApp {
   rateCoins: number;
   ratePriceCents: number;
   minCoins: number;
+  tieredPricingEnabled?: boolean;
+  sellTiers?: PublicPriceTier[];
+  costRatePriceCents?: number;
+  profitMarginBps?: number;
+  profitTiers?: ProfitTierRule[];
   verifyEndpointUrl?: string | null;
   hasVerifyApiKey?: boolean;
   supplierProviderId?: number | null;
@@ -167,6 +185,8 @@ export interface OrderRecord {
   coinsAmountSnapshot: number;
   bonusCoinsSnapshot: number;
   priceCentsSnapshot: number;
+  costCentsSnapshot?: number | null;
+  profitCentsSnapshot?: number | null;
   targetUserId: string;
   targetAccountName: string | null;
   paymentMethod: PaymentMethod;
@@ -339,6 +359,51 @@ export interface AdminTeamSummary {
   currentUserIsOwner: boolean;
   admins: AdminTeamMember[];
   invitations: AdminInvitationRecord[];
+}
+
+export interface ProfitPeriodSummary {
+  ordersCount: number;
+  costedOrdersCount: number;
+  revenueCents: number;
+  costCents: number;
+  profitCents: number;
+  marginBps: number;
+}
+
+export interface AppProfitBreakdown {
+  appId: number;
+  appName: string;
+  appNameAr: string;
+  imageUrl: string;
+  currencyUnit: string;
+  completedOrdersCount: number;
+  costedOrdersCount: number;
+  coinsSold: number;
+  revenueCents: number;
+  costCents: number;
+  profitCents: number;
+  marginBps: number;
+}
+
+export interface DailyProfitRow {
+  dateKey: string;
+  labelAr: string;
+  ordersCount: number;
+  revenueCents: number;
+  costCents: number;
+  profitCents: number;
+}
+
+export interface AdminProfitReport {
+  timezoneLabel: string;
+  today: ProfitPeriodSummary;
+  month: ProfitPeriodSummary;
+  allTime: ProfitPeriodSummary;
+  pendingPipeline: ProfitPeriodSummary;
+  uncostedCompletedCount: number;
+  unconfiguredAppsCount: number;
+  byApp: AppProfitBreakdown[];
+  dailySeries: DailyProfitRow[];
 }
 
 export interface AdminStats {

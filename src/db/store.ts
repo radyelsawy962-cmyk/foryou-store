@@ -1,7 +1,22 @@
 import crypto from 'node:crypto';
-import { and, asc, desc, eq, gte, inArray, lt, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import { assertSafePublicHttpsUrl } from '../lib/safe-http.ts';
-import { db } from './index.ts';
+import type {
+  AdminProfitReport,
+  AppProfitBreakdown,
+  DailyProfitRow,
+  ProfitPeriodSummary,
+  ProfitTierRule,
+} from '../types/store.ts';
+import {
+  buildPublicSellTiers,
+  computeMarginBpsFromCostAndSell,
+  computeSellRateFromCostAndMargin,
+  parseProfitTiersJson,
+  resolvePriceForCoinsWithTiers,
+  resolveTierSellRateCents,
+} from '../utils/pricing.ts';
+import { db, pool } from './index.ts';
 import {
   dispatchOrderToSupplier,
   listSafeSupplierProviders,
@@ -552,6 +567,9 @@ export async function listActiveAppsWithPackages() {
         rateCoins: apps.rateCoins,
         ratePriceCents: apps.ratePriceCents,
         minCoins: apps.minCoins,
+        tieredPricingEnabled: apps.tieredPricingEnabled,
+        profitTiersJson: apps.profitTiersJson,
+        costRatePriceCents: apps.costRatePriceCents,
         isActive: apps.isActive,
         sortOrder: apps.sortOrder,
         createdAt: apps.createdAt,
@@ -576,10 +594,19 @@ export async function listActiveAppsWithPackages() {
       pkgByApp.set(pkg.appId, list);
     }
 
-    return activeApps.map((app) => ({
-      ...app,
-      packages: pkgByApp.get(app.id) ?? [],
-    }));
+    return activeApps.map(
+      ({ profitTiersJson, costRatePriceCents, tieredPricingEnabled, ...safeApp }) => ({
+        ...safeApp,
+        tieredPricingEnabled: Boolean(tieredPricingEnabled),
+        sellTiers: buildPublicSellTiers({
+          tieredPricingEnabled,
+          profitTiersJson,
+          costRatePriceCents,
+          ratePriceCents: safeApp.ratePriceCents,
+        }),
+        packages: pkgByApp.get(safeApp.id) ?? [],
+      })
+    );
   } catch (error) {
     console.error('Failed to list active apps:', error);
     throw new Error('تعذر تحميل قائمة التطبيقات المتاحة حالياً.', { cause: error });
@@ -1363,7 +1390,19 @@ export async function createTopUpOrder(input: CreateOrderInput) {
         const safeRatePriceCents = Math.max(1, app.ratePriceCents || 100);
         coinsAmount = requestedCoins;
         bonusCoins = 0;
-        const computedPrice = Math.round((coinsAmount * safeRatePriceCents) / safeRateCoins);
+        const sellTiers = buildPublicSellTiers({
+          tieredPricingEnabled: app.tieredPricingEnabled,
+          profitTiersJson: app.profitTiersJson,
+          costRatePriceCents: app.costRatePriceCents,
+          ratePriceCents: safeRatePriceCents,
+        });
+        const computedPrice = resolvePriceForCoinsWithTiers({
+          coinsAmount,
+          rateCoins: safeRateCoins,
+          ratePriceCents: safeRatePriceCents,
+          tieredPricingEnabled: app.tieredPricingEnabled,
+          sellTiers,
+        }).priceCents;
         if (!Number.isSafeInteger(computedPrice) || computedPrice > 100_000_000) {
           throw new Error('قيمة الطلب تتجاوز الحد المسموح للطلب الواحد.');
         }
@@ -1394,6 +1433,15 @@ export async function createTopUpOrder(input: CreateOrderInput) {
       } else {
         throw new Error('يرجى تحديد كمية الكوينز المطلوبة للشحن.');
       }
+
+      const safeRateCoinsForCost = Math.max(1, app.rateCoins || 1000);
+      const totalDeliveredCoins = coinsAmount + bonusCoins;
+      const costCentsSnapshot =
+        app.costRatePriceCents > 0
+          ? Math.max(0, Math.round((totalDeliveredCoins * app.costRatePriceCents) / safeRateCoinsForCost))
+          : null;
+      const profitCentsSnapshot =
+        costCentsSnapshot !== null ? priceCents - costCentsSnapshot : null;
 
       const neededCoins = coinsAmount + bonusCoins;
       if (app.trackStock) {
@@ -1451,6 +1499,8 @@ export async function createTopUpOrder(input: CreateOrderInput) {
           coinsAmountSnapshot: coinsAmount,
           bonusCoinsSnapshot: bonusCoins,
           priceCentsSnapshot: priceCents,
+          costCentsSnapshot,
+          profitCentsSnapshot,
           targetUserId: cleanTargetId,
           targetAccountName: input.targetAccountName?.trim().slice(0, 80) || null,
           paymentMethod: input.paymentMethod,
@@ -1485,18 +1535,20 @@ export async function createTopUpOrder(input: CreateOrderInput) {
       return created;
     });
 
+    let finalOrder = createdOrder;
     try {
       const dispatched = await dispatchOrderToSupplier(createdOrder.id, {
         isAuto: true,
       });
       if (dispatched) {
-        return dispatched;
+        finalOrder = dispatched;
       }
     } catch (dispatchErr) {
       console.warn('Auto supplier dispatch skipped/deferred:', dispatchErr);
     }
 
-    return createdOrder;
+    const { costCentsSnapshot: _c, profitCentsSnapshot: _p, ...publicOrder } = finalOrder;
+    return publicOrder;
   } catch (error) {
     if (error instanceof Error && error.message && !error.message.includes('Failed')) {
       throw error;
@@ -1627,8 +1679,28 @@ export async function getAdminOverview(currentUserIsOwner = false) {
       })
       .where(and(eq(users.isBanned, true), lt(users.bannedUntil, now)));
 
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
+    const tzRes = await pool.query<{
+      today_start: Date;
+      month_start: Date;
+    }>(
+      `SELECT (date_trunc('day', now() AT TIME ZONE 'Africa/Cairo') AT TIME ZONE 'Africa/Cairo') AS today_start,
+              (date_trunc('month', now() AT TIME ZONE 'Africa/Cairo') AT TIME ZONE 'Africa/Cairo') AS month_start`
+    );
+    const startOfToday = tzRes.rows[0]?.today_start
+      ? new Date(tzRes.rows[0].today_start)
+      : (() => {
+          const d = new Date();
+          d.setHours(0, 0, 0, 0);
+          return d;
+        })();
+    const startOfMonth = tzRes.rows[0]?.month_start
+      ? new Date(tzRes.rows[0].month_start)
+      : (() => {
+          const d = new Date();
+          d.setUTCDate(1);
+          d.setUTCHours(0, 0, 0, 0);
+          return d;
+        })();
 
     const [salesRow] = await db
       .select({
@@ -1818,6 +1890,56 @@ export async function getAdminOverview(currentUserIsOwner = false) {
     ).length;
     const openTicketsCount = ticketRows.filter((t) => t.status === 'open').length;
 
+    const profitReport: AdminProfitReport | null = currentUserIsOwner
+      ? buildOwnerProfitReport({
+          allOrders,
+          allApps,
+          startOfToday,
+          startOfMonth,
+        })
+      : null;
+
+    const serializedOrders = allOrders.map((ord) => {
+      if (currentUserIsOwner) {
+        return ord;
+      }
+      const { costCentsSnapshot: _c, profitCentsSnapshot: _p, ...safeOrder } = ord;
+      return safeOrder;
+    });
+
+    const serializedApps = allApps.map((rawApp) => {
+      const {
+        verifyApiKey,
+        costRatePriceCents,
+        profitMarginBps,
+        profitTiersJson,
+        tieredPricingEnabled,
+        ...safeApp
+      } = rawApp;
+
+      const sellTiers = buildPublicSellTiers({
+        tieredPricingEnabled,
+        profitTiersJson,
+        costRatePriceCents,
+        ratePriceCents: safeApp.ratePriceCents,
+      });
+
+      return {
+        ...safeApp,
+        tieredPricingEnabled: Boolean(tieredPricingEnabled),
+        sellTiers,
+        ...(currentUserIsOwner
+          ? {
+              costRatePriceCents,
+              profitMarginBps,
+              profitTiers: parseProfitTiersJson(profitTiersJson),
+            }
+          : {}),
+        hasVerifyApiKey: Boolean(verifyApiKey),
+        packages: pkgByApp.get(safeApp.id) ?? [],
+      };
+    });
+
     return {
       stats: {
         totalSalesCents: salesRow?.totalSalesCents ?? 0,
@@ -1828,7 +1950,8 @@ export async function getAdminOverview(currentUserIsOwner = false) {
         totalOrdersCount: salesRow?.totalOrdersCount ?? 0,
         registeredUsersCount: enrichedCustomers.length,
       },
-      orders: allOrders,
+      profitReport,
+      orders: serializedOrders,
       deposits: depositRows,
       depositMethods: allDepositMethods,
       supportTickets: ticketRows,
@@ -1838,11 +1961,7 @@ export async function getAdminOverview(currentUserIsOwner = false) {
         ...sec,
         items: itemsBySection.get(sec.id) ?? [],
       })),
-      apps: allApps.map(({ verifyApiKey, ...safeApp }) => ({
-        ...safeApp,
-        hasVerifyApiKey: Boolean(verifyApiKey),
-        packages: pkgByApp.get(safeApp.id) ?? [],
-      })),
+      apps: serializedApps,
       banners: allBanners,
       supplierProviders: safeSuppliers,
       settings: safeSettings,
@@ -2176,7 +2295,13 @@ export async function createStoreApp(input: CreateAppInput) {
         .limit(1);
 
       const resultRow = normalized ?? created;
-      const { verifyApiKey, ...safeApp } = resultRow;
+      const {
+        verifyApiKey,
+        costRatePriceCents: _cost,
+        profitMarginBps: _bps,
+        profitTiersJson: _tiers,
+        ...safeApp
+      } = resultRow;
       return {
         ...safeApp,
         hasVerifyApiKey: Boolean(verifyApiKey),
@@ -2328,7 +2453,13 @@ export async function updateStoreApp(
         .limit(1);
       if (!refreshed) throw new Error('التطبيق غير موجود.');
 
-      const { verifyApiKey, ...safeUpdated } = refreshed;
+      const {
+        verifyApiKey,
+        costRatePriceCents: _cost,
+        profitMarginBps: _bps,
+        profitTiersJson: _tiers,
+        ...safeUpdated
+      } = refreshed;
       return {
         ...safeUpdated,
         hasVerifyApiKey: Boolean(verifyApiKey),
@@ -2391,7 +2522,13 @@ export async function updateAppCoinVault(
         .where(eq(apps.id, appId))
         .returning();
 
-      const { verifyApiKey, ...safeUpdated } = updated;
+      const {
+        verifyApiKey,
+        costRatePriceCents: _cost,
+        profitMarginBps: _bps,
+        profitTiersJson: _tiers,
+        ...safeUpdated
+      } = updated;
       return {
         ...safeUpdated,
         hasVerifyApiKey: Boolean(verifyApiKey),
@@ -4424,6 +4561,549 @@ export async function deleteCustomSectionItem(itemId: number) {
     }
     console.error('Failed to delete custom section item:', error);
     throw new Error('تعذر حذف العنصر.', { cause: error });
+  }
+}
+
+const CAIRO_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Cairo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+const CAIRO_LABEL_FORMATTER = new Intl.DateTimeFormat('ar-EG', {
+  timeZone: 'Africa/Cairo',
+  month: 'short',
+  day: 'numeric',
+});
+
+function summarizeOrderProfitBucket(
+  bucketOrders: Array<typeof orders.$inferSelect>
+): ProfitPeriodSummary {
+  let ordersCount = 0;
+  let costedOrdersCount = 0;
+  let revenueCents = 0;
+  let costCents = 0;
+  let profitCents = 0;
+  let costedRevenueCents = 0;
+
+  for (const ord of bucketOrders) {
+    ordersCount += 1;
+    revenueCents += ord.priceCentsSnapshot;
+    if (ord.costCentsSnapshot !== null && ord.costCentsSnapshot !== undefined) {
+      costedOrdersCount += 1;
+      costCents += ord.costCentsSnapshot;
+      const computedProfit =
+        ord.profitCentsSnapshot !== null && ord.profitCentsSnapshot !== undefined
+          ? ord.profitCentsSnapshot
+          : ord.priceCentsSnapshot - ord.costCentsSnapshot;
+      profitCents += computedProfit;
+      costedRevenueCents += ord.priceCentsSnapshot;
+    }
+  }
+
+  const marginBps =
+    costCents > 0
+      ? Math.round((profitCents * 10000) / costCents)
+      : costedRevenueCents > 0
+        ? Math.round((profitCents * 10000) / costedRevenueCents)
+        : 0;
+
+  return {
+    ordersCount,
+    costedOrdersCount,
+    revenueCents,
+    costCents,
+    profitCents,
+    marginBps,
+  };
+}
+
+function buildOwnerProfitReport(input: {
+  allOrders: Array<typeof orders.$inferSelect>;
+  allApps: Array<typeof apps.$inferSelect>;
+  startOfToday: Date;
+  startOfMonth: Date;
+}): AdminProfitReport {
+  const completedOrders = input.allOrders.filter((o) => o.status === 'completed');
+  const pendingOrders = input.allOrders.filter(
+    (o) => o.status === 'pending' || o.status === 'processing'
+  );
+
+  const todayOrders = completedOrders.filter(
+    (o) => new Date(o.createdAt).getTime() >= input.startOfToday.getTime()
+  );
+  const monthOrders = completedOrders.filter(
+    (o) => new Date(o.createdAt).getTime() >= input.startOfMonth.getTime()
+  );
+
+  const today = summarizeOrderProfitBucket(todayOrders);
+  const month = summarizeOrderProfitBucket(monthOrders);
+  const allTime = summarizeOrderProfitBucket(completedOrders);
+  const pendingPipeline = summarizeOrderProfitBucket(pendingOrders);
+
+  const uncostedCompletedCount = completedOrders.filter(
+    (o) => o.costCentsSnapshot === null || o.costCentsSnapshot === undefined
+  ).length;
+  const unconfiguredAppsCount = input.allApps.filter(
+    (a) => a.isActive && (!a.costRatePriceCents || a.costRatePriceCents <= 0)
+  ).length;
+
+  const appLookup = new Map(input.allApps.map((a) => [a.id, a]));
+  const appAgg = new Map<
+    number,
+    {
+      appId: number;
+      appName: string;
+      appNameAr: string;
+      imageUrl: string;
+      currencyUnit: string;
+      completedOrdersCount: number;
+      costedOrdersCount: number;
+      coinsSold: number;
+      revenueCents: number;
+      costCents: number;
+      profitCents: number;
+    }
+  >();
+
+  for (const ord of completedOrders) {
+    const appRow = appLookup.get(ord.appId);
+    const current = appAgg.get(ord.appId) ?? {
+      appId: ord.appId,
+      appName: appRow?.name ?? ord.appNameSnapshot,
+      appNameAr: appRow?.nameAr ?? ord.appNameSnapshot,
+      imageUrl: appRow?.imageUrl ?? 'svg:default',
+      currencyUnit: appRow?.currencyUnit ?? 'كوينز',
+      completedOrdersCount: 0,
+      costedOrdersCount: 0,
+      coinsSold: 0,
+      revenueCents: 0,
+      costCents: 0,
+      profitCents: 0,
+    };
+
+    current.completedOrdersCount += 1;
+    current.coinsSold += ord.coinsAmountSnapshot + ord.bonusCoinsSnapshot;
+    current.revenueCents += ord.priceCentsSnapshot;
+    if (ord.costCentsSnapshot !== null && ord.costCentsSnapshot !== undefined) {
+      current.costedOrdersCount += 1;
+      current.costCents += ord.costCentsSnapshot;
+      current.profitCents +=
+        ord.profitCentsSnapshot !== null && ord.profitCentsSnapshot !== undefined
+          ? ord.profitCentsSnapshot
+          : ord.priceCentsSnapshot - ord.costCentsSnapshot;
+    }
+    appAgg.set(ord.appId, current);
+  }
+
+  const byApp: AppProfitBreakdown[] = Array.from(appAgg.values())
+    .map((entry) => ({
+      ...entry,
+      marginBps:
+        entry.costCents > 0
+          ? Math.round((entry.profitCents * 10000) / entry.costCents)
+          : 0,
+    }))
+    .sort((a, b) => b.profitCents - a.profitCents || b.revenueCents - a.revenueCents);
+
+  // Last 14 days in Cairo timezone
+  const dailyMap = new Map<
+    string,
+    { dateKey: string; labelAr: string; ordersCount: number; revenueCents: number; costCents: number; profitCents: number }
+  >();
+  const nowMs = Date.now();
+  for (let offset = 13; offset >= 0; offset--) {
+    const dt = new Date(nowMs - offset * 24 * 60 * 60 * 1000);
+    const key = CAIRO_DATE_FORMATTER.format(dt);
+    if (!dailyMap.has(key)) {
+      dailyMap.set(key, {
+        dateKey: key,
+        labelAr: CAIRO_LABEL_FORMATTER.format(dt),
+        ordersCount: 0,
+        revenueCents: 0,
+        costCents: 0,
+        profitCents: 0,
+      });
+    }
+  }
+
+  for (const ord of completedOrders) {
+    const key = CAIRO_DATE_FORMATTER.format(new Date(ord.createdAt));
+    const bucket = dailyMap.get(key);
+    if (!bucket) continue;
+    bucket.ordersCount += 1;
+    bucket.revenueCents += ord.priceCentsSnapshot;
+    if (ord.costCentsSnapshot !== null && ord.costCentsSnapshot !== undefined) {
+      bucket.costCents += ord.costCentsSnapshot;
+      bucket.profitCents +=
+        ord.profitCentsSnapshot !== null && ord.profitCentsSnapshot !== undefined
+          ? ord.profitCentsSnapshot
+          : ord.priceCentsSnapshot - ord.costCentsSnapshot;
+    }
+  }
+
+  const dailySeries: DailyProfitRow[] = Array.from(dailyMap.values());
+
+  return {
+    timezoneLabel: 'توقيت القاهرة (مصر)',
+    today,
+    month,
+    allTime,
+    pendingPipeline,
+    uncostedCompletedCount,
+    unconfiguredAppsCount,
+    byApp,
+    dailySeries,
+  };
+}
+
+function sanitizeTierRulesInput(rawTiers: unknown): ProfitTierRule[] {
+  if (!Array.isArray(rawTiers)) return [];
+  const cleaned: ProfitTierRule[] = [];
+  for (const item of rawTiers) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const minCoins = Math.round(Number(obj.minCoins));
+    const marginBps = Math.round(Number(obj.marginBps));
+    const rawSell = obj.sellRatePriceCents;
+    const sellRatePriceCents =
+      rawSell !== undefined && rawSell !== null && Number.isFinite(Number(rawSell))
+        ? Math.max(1, Math.min(10_000_000, Math.round(Number(rawSell))))
+        : null;
+    const label = typeof obj.label === 'string' ? obj.label.trim().slice(0, 40) : '';
+
+    if (!Number.isFinite(minCoins) || minCoins < 1 || minCoins > 100_000_000) {
+      throw new Error('الحد الأدنى للكمية في الشريحة يجب أن يكون رقماً صحيحاً أكبر من 0.');
+    }
+    if (!Number.isFinite(marginBps) || marginBps < -9000 || marginBps > 500_000) {
+      throw new Error('نسبة الربح في الشريحة غير صالحة.');
+    }
+
+    cleaned.push({
+      minCoins,
+      marginBps,
+      ...(sellRatePriceCents ? { sellRatePriceCents } : {}),
+      ...(label ? { label } : {}),
+    });
+  }
+
+  cleaned.sort((a, b) => a.minCoins - b.minCoins);
+  const deduped = new Map<number, ProfitTierRule>();
+  for (const tier of cleaned) {
+    deduped.set(tier.minCoins, tier);
+  }
+  const finalList = Array.from(deduped.values());
+  if (finalList.length > 12) {
+    throw new Error('الحد الأقصى للشرائح لكل تطبيق هو 12 شريحة.');
+  }
+  return finalList;
+}
+
+export async function updateAppProfitConfig(
+  appId: number,
+  input: {
+    costRatePriceCents: number;
+    profitMarginBps: number;
+    tieredPricingEnabled: boolean;
+    profitTiers: ProfitTierRule[];
+    syncSellRate?: boolean;
+    syncPackages?: boolean;
+    backfillUncostedOrders?: boolean;
+  }
+) {
+  try {
+    await ensureSeeded();
+
+    const costRatePriceCents = Math.round(Number(input.costRatePriceCents));
+    if (
+      !Number.isFinite(costRatePriceCents) ||
+      costRatePriceCents < 0 ||
+      costRatePriceCents > 10_000_000
+    ) {
+      throw new Error('سعر التكلفة غير صالح.');
+    }
+
+    const profitMarginBps = Math.round(Number(input.profitMarginBps));
+    if (
+      !Number.isFinite(profitMarginBps) ||
+      profitMarginBps < -9000 ||
+      profitMarginBps > 500_000
+    ) {
+      throw new Error('نسبة الربح الافتراضية غير صالحة.');
+    }
+
+    const tieredPricingEnabled = Boolean(input.tieredPricingEnabled);
+    const cleanTiers = sanitizeTierRulesInput(input.profitTiers);
+
+    return await db.transaction(async (tx) => {
+      const [existingApp] = await tx
+        .select()
+        .from(apps)
+        .where(eq(apps.id, appId))
+        .limit(1);
+
+      if (!existingApp) {
+        throw new Error('التطبيق غير موجود.');
+      }
+
+      const safeRateCoins = Math.max(1, existingApp.rateCoins || 1000);
+      let nextRatePriceCents = existingApp.ratePriceCents;
+      let nextMarginBps = profitMarginBps;
+
+      if (input.syncSellRate && costRatePriceCents > 0) {
+        nextRatePriceCents = computeSellRateFromCostAndMargin(
+          costRatePriceCents,
+          profitMarginBps
+        );
+      } else if (
+        costRatePriceCents > 0 &&
+        profitMarginBps === 0 &&
+        existingApp.profitMarginBps === 0 &&
+        existingApp.costRatePriceCents === 0
+      ) {
+        // Compute effective current margin when owner first enters wholesale cost without syncing sell price
+        nextMarginBps = computeMarginBpsFromCostAndSell(
+          costRatePriceCents,
+          existingApp.ratePriceCents
+        );
+      }
+
+      const normalizedTiers = cleanTiers.map((tier) => ({
+        ...tier,
+        sellRatePriceCents: resolveTierSellRateCents(
+          tier,
+          costRatePriceCents,
+          nextRatePriceCents
+        ),
+      }));
+
+      const [updatedApp] = await tx
+        .update(apps)
+        .set({
+          costRatePriceCents,
+          profitMarginBps: nextMarginBps,
+          tieredPricingEnabled,
+          profitTiersJson:
+            normalizedTiers.length > 0 ? JSON.stringify(normalizedTiers) : null,
+          ratePriceCents: nextRatePriceCents,
+        })
+        .where(eq(apps.id, appId))
+        .returning();
+
+      if (input.syncPackages) {
+        const appPackages = await tx
+          .select()
+          .from(packages)
+          .where(eq(packages.appId, appId));
+        const sellTiers = buildPublicSellTiers({
+          tieredPricingEnabled,
+          profitTiersJson: updatedApp.profitTiersJson,
+          costRatePriceCents,
+          ratePriceCents: nextRatePriceCents,
+        });
+
+        for (const pkg of appPackages) {
+          const pkgSellCents = resolvePriceForCoinsWithTiers({
+            coinsAmount: pkg.coinsAmount,
+            rateCoins: safeRateCoins,
+            ratePriceCents: nextRatePriceCents,
+            tieredPricingEnabled,
+            sellTiers,
+          }).priceCents;
+
+          await tx
+            .update(packages)
+            .set({ priceCents: Math.max(1, pkgSellCents) })
+            .where(eq(packages.id, pkg.id));
+        }
+      }
+
+      if (input.backfillUncostedOrders && costRatePriceCents > 0) {
+        const uncosted = await tx
+          .select()
+          .from(orders)
+          .where(
+            and(
+              eq(orders.appId, appId),
+              isNull(orders.costCentsSnapshot),
+              ne(orders.status, 'rejected')
+            )
+          );
+
+        for (const ord of uncosted) {
+          const deliveredCoins = ord.coinsAmountSnapshot + ord.bonusCoinsSnapshot;
+          const computedCost = Math.max(
+            0,
+            Math.round((deliveredCoins * costRatePriceCents) / safeRateCoins)
+          );
+          await tx
+            .update(orders)
+            .set({
+              costCentsSnapshot: computedCost,
+              profitCentsSnapshot: ord.priceCentsSnapshot - computedCost,
+            })
+            .where(eq(orders.id, ord.id));
+        }
+      }
+
+      return updatedApp;
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message && !error.message.includes('Failed')) {
+      throw error;
+    }
+    console.error('Failed to update app profit config:', error);
+    throw new Error('تعذر حفظ إعدادات الربح والشرائح.', { cause: error });
+  }
+}
+
+export async function bulkUpdateAppsProfitMargins(input: {
+  profitMarginBps: number;
+  tieredPricingEnabled?: boolean;
+  profitTiers?: ProfitTierRule[];
+  applyTiersToo?: boolean;
+  syncSellRate?: boolean;
+  syncPackages?: boolean;
+  appIds?: number[];
+}) {
+  try {
+    await ensureSeeded();
+
+    const profitMarginBps = Math.round(Number(input.profitMarginBps));
+    if (
+      !Number.isFinite(profitMarginBps) ||
+      profitMarginBps < -9000 ||
+      profitMarginBps > 500_000
+    ) {
+      throw new Error('نسبة الربح العامة غير صالحة.');
+    }
+
+    const cleanTiers = input.applyTiersToo
+      ? sanitizeTierRulesInput(input.profitTiers ?? [])
+      : null;
+
+    const targetApps =
+      Array.isArray(input.appIds) && input.appIds.length > 0
+        ? await db.select().from(apps).where(inArray(apps.id, input.appIds))
+        : await db.select().from(apps);
+
+    let updatedCount = 0;
+    for (const appRow of targetApps) {
+      const tiersForApp =
+        cleanTiers !== null
+          ? cleanTiers
+          : parseProfitTiersJson(appRow.profitTiersJson);
+      const tieredFlag =
+        input.applyTiersToo && input.tieredPricingEnabled !== undefined
+          ? Boolean(input.tieredPricingEnabled)
+          : appRow.tieredPricingEnabled;
+
+      await updateAppProfitConfig(appRow.id, {
+        costRatePriceCents: appRow.costRatePriceCents,
+        profitMarginBps,
+        tieredPricingEnabled: tieredFlag,
+        profitTiers: tiersForApp,
+        syncSellRate: Boolean(input.syncSellRate && appRow.costRatePriceCents > 0),
+        syncPackages: Boolean(input.syncPackages && appRow.costRatePriceCents > 0),
+        backfillUncostedOrders: false,
+      });
+      updatedCount += 1;
+    }
+
+    return { updatedCount };
+  } catch (error) {
+    if (error instanceof Error && error.message && !error.message.includes('Failed')) {
+      throw error;
+    }
+    console.error('Bulk update profit margins failed:', error);
+    throw new Error('تعذر تطبيق نسبة الربح على التطبيقات.', { cause: error });
+  }
+}
+
+export async function updateOrderCostSnapshot(orderId: number, costCents: number) {
+  try {
+    await ensureSeeded();
+
+    const parsedCost = Math.round(Number(costCents));
+    if (!Number.isFinite(parsedCost) || parsedCost < 0 || parsedCost > 100_000_000) {
+      throw new Error('قيمة التكلفة غير صالحة.');
+    }
+
+    const [existing] = await db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1);
+
+    if (!existing) {
+      throw new Error('الطلب غير موجود.');
+    }
+
+    const [updated] = await db
+      .update(orders)
+      .set({
+        costCentsSnapshot: parsedCost,
+        profitCentsSnapshot: existing.priceCentsSnapshot - parsedCost,
+      })
+      .where(eq(orders.id, orderId))
+      .returning();
+
+    return updated;
+  } catch (error) {
+    if (error instanceof Error && error.message && !error.message.includes('Failed')) {
+      throw error;
+    }
+    console.error('Failed to update order cost snapshot:', error);
+    throw new Error('تعذر تحديث تكلفة الطلب.', { cause: error });
+  }
+}
+
+export async function backfillUncostedOrdersFromCurrentRates() {
+  try {
+    await ensureSeeded();
+
+    return await db.transaction(async (tx) => {
+      const configuredApps = await tx
+        .select()
+        .from(apps)
+        .where(sql`${apps.costRatePriceCents} > 0`);
+
+      const appMap = new Map(configuredApps.map((a) => [a.id, a]));
+      if (appMap.size === 0) {
+        return { updatedCount: 0 };
+      }
+
+      const uncostedOrders = await tx
+        .select()
+        .from(orders)
+        .where(and(isNull(orders.costCentsSnapshot), ne(orders.status, 'rejected')));
+
+      let updatedCount = 0;
+      for (const ord of uncostedOrders) {
+        const appRow = appMap.get(ord.appId);
+        if (!appRow) continue;
+        const safeRateCoins = Math.max(1, appRow.rateCoins || 1000);
+        const deliveredCoins = ord.coinsAmountSnapshot + ord.bonusCoinsSnapshot;
+        const computedCost = Math.max(
+          0,
+          Math.round((deliveredCoins * appRow.costRatePriceCents) / safeRateCoins)
+        );
+        await tx
+          .update(orders)
+          .set({
+            costCentsSnapshot: computedCost,
+            profitCentsSnapshot: ord.priceCentsSnapshot - computedCost,
+          })
+          .where(eq(orders.id, ord.id));
+        updatedCount += 1;
+      }
+
+      return { updatedCount };
+    });
+  } catch (error) {
+    console.error('Backfill uncosted orders failed:', error);
+    throw new Error('تعذر احتساب تكلفة الطلبات السابقة.', { cause: error });
   }
 }
 

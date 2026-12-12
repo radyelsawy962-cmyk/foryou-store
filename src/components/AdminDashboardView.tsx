@@ -29,6 +29,7 @@ import {
   Smartphone,
   Star,
   Trash2,
+  TrendingUp,
   Unlock,
   Upload,
   UserPlus,
@@ -42,6 +43,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import {
   AdminCustomerSummary,
+  AdminProfitReport,
   AdminStats,
   AdminTeamSummary,
   AppFrame,
@@ -79,10 +81,12 @@ import {
 } from '../utils/imageUpload';
 import { AppArtwork } from './AppArtwork';
 import { AdminFramesSectionsPanel } from './AdminFramesSectionsPanel';
+import { AdminProfitsPanel } from './AdminProfitsPanel';
 import { AdminSupplierPanel } from './AdminSupplierPanel';
 
 export type AdminTab =
   | 'orders'
+  | 'profits'
   | 'deposits'
   | 'catalog'
   | 'supplier'
@@ -118,6 +122,7 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
 
   const [activeTab, setActiveTab] = useState<AdminTab>(initialTab || 'orders');
   const [stats, setStats] = useState<AdminStats | null>(null);
+  const [profitReport, setProfitReport] = useState<AdminProfitReport | null>(null);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [deposits, setDeposits] = useState<WalletDepositRecord[]>([]);
   const [depositMethods, setDepositMethods] = useState<DepositMethodItem[]>([]);
@@ -145,6 +150,12 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
       setActiveTab(initialTab);
     }
   }, [initialTab]);
+
+  useEffect(() => {
+    if (profile && !profile.isOwner && activeTab === 'profits') {
+      setActiveTab('orders');
+    }
+  }, [profile, activeTab]);
 
   // Deposits & Wallet Management state
   const [depositStatusFilter, setDepositStatusFilter] = useState<
@@ -381,6 +392,7 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
         return;
       }
       setStats(data.stats);
+      setProfitReport(data.profitReport ?? null);
       setOrders(data.orders ?? []);
       setDeposits(data.deposits ?? []);
       setDepositMethods(data.depositMethods ?? []);
@@ -2210,6 +2222,70 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
         </div>
       </section>
 
+      {/* Owner-Only Live Profit Strip */}
+      {profile?.isOwner && profitReport && (
+        <section className="shimmer-surface rounded-2xl bg-gradient-to-l from-emerald-950/50 via-[#12121F]/95 to-[#17122B]/95 border border-emerald-400/35 p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-emerald-300 shrink-0" />
+              <h2 className="font-display text-sm sm:text-base font-bold text-white">
+                ملخص أرباح المالك (صافي الربح بعد التكلفة)
+              </h2>
+              <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 font-semibold">
+                سري للمالك فقط
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('profits')}
+              className="px-3 py-1.5 rounded-lg bg-[#FACC15] hover:bg-amber-300 text-[#07070D] text-xs font-bold transition-colors cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              <span>إدارة الأرباح والشرائح</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+            <div className="rounded-xl bg-[#07070D]/75 border border-white/10 p-3 space-y-0.5">
+              <p className="text-[11px] text-slate-400">أرباح اليوم</p>
+              <p dir="ltr" className="font-mono-tabular text-base sm:text-xl font-extrabold text-emerald-300">
+                {formatPriceUsd(profitReport.today.profitCents)}
+              </p>
+              <p className="text-[10px] text-slate-400 font-mono-tabular">
+                {formatNumber(profitReport.today.ordersCount)} طلب مكتمل
+              </p>
+            </div>
+            <div className="rounded-xl bg-[#07070D]/75 border border-white/10 p-3 space-y-0.5">
+              <p className="text-[11px] text-slate-400">أرباح هذا الشهر</p>
+              <p dir="ltr" className="font-mono-tabular text-base sm:text-xl font-extrabold text-[#FACC15]">
+                {formatPriceUsd(profitReport.month.profitCents)}
+              </p>
+              <p className="text-[10px] text-slate-400 font-mono-tabular">
+                {formatNumber(profitReport.month.ordersCount)} طلب مكتمل
+              </p>
+            </div>
+            <div className="rounded-xl bg-[#07070D]/75 border border-white/10 p-3 space-y-0.5">
+              <p className="text-[11px] text-slate-400">إجمالي أرباح المنصة</p>
+              <p dir="ltr" className="font-mono-tabular text-base sm:text-xl font-extrabold text-purple-200">
+                {formatPriceUsd(profitReport.allTime.profitCents)}
+              </p>
+              <p className="text-[10px] text-slate-400 font-mono-tabular">
+                {formatNumber(profitReport.allTime.ordersCount)} طلب مكتمل
+              </p>
+            </div>
+            <div className="rounded-xl bg-[#07070D]/75 border border-white/10 p-3 space-y-0.5">
+              <p className="text-[11px] text-slate-400">أرباح قيد التنفيذ</p>
+              <p dir="ltr" className="font-mono-tabular text-base sm:text-xl font-extrabold text-sky-300">
+                {formatPriceUsd(profitReport.pendingPipeline.profitCents)}
+              </p>
+              <p className="text-[10px] text-slate-400 font-mono-tabular">
+                {formatNumber(profitReport.pendingPipeline.ordersCount)} طلب جاري
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Platform Maintenance / Update Lock Control Strip */}
       <section
         className={`shimmer-surface rounded-2xl border p-4 sm:p-5 space-y-3 transition-colors ${
@@ -2311,6 +2387,7 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
         {(
           [
             ['orders', `إدارة الطلبات (${orders.length})`],
+            ...(profile?.isOwner ? ([['profits', 'الأرباح والشرائح']] as const) : []),
             [
               'deposits',
               `المحفظة والإيداعات (${
@@ -2334,7 +2411,7 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
               'team',
               `فريق الإدارة (${adminTeam ? `${adminTeam.admins.length}/${adminTeam.maxAdmins}` : '0/10'})`,
             ],
-          ] as const
+          ] as readonly [AdminTab, string][]
         ).map(([tabKey, label]) => (
           <button
             key={tabKey}
@@ -2346,6 +2423,9 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
                 : 'text-slate-400 hover:text-white'
             }`}
           >
+            {tabKey === 'profits' && (
+              <TrendingUp className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+            )}
             {tabKey === 'supplier' && <Server className="w-3.5 h-3.5 text-[#FACC15] shrink-0" />}
             {tabKey === 'music' && <Music className="w-3.5 h-3.5 text-[#FACC15] shrink-0" />}
             {tabKey === 'deposits' && <Wallet className="w-3.5 h-3.5 text-[#FACC15] shrink-0" />}
@@ -5958,6 +6038,24 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
           onRefresh={fetchOverview}
           onNotify={notify}
           onError={setError}
+        />
+      )}
+
+      {/* TAB: OWNER-ONLY PROFITS & TIERED PRICING */}
+      {activeTab === 'profits' && profile?.isOwner && (
+        <AdminProfitsPanel
+          apps={apps}
+          orders={orders}
+          profitReport={profitReport}
+          egpExchangeRate={
+            Number(settingsDraft.egpExchangeRate) ||
+            overviewSettings?.egpExchangeRate ||
+            50
+          }
+          getToken={getToken}
+          onRefreshOverview={fetchOverview}
+          onCatalogUpdated={onCatalogUpdated}
+          onNotify={notify}
         />
       )}
 

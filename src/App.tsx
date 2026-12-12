@@ -33,6 +33,7 @@ import { formatDateTimeAr } from './utils/format';
 
 const VALID_ADMIN_TABS: AdminTab[] = [
   'orders',
+  'profits',
   'deposits',
   'catalog',
   'supplier',

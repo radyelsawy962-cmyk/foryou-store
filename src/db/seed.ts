@@ -248,11 +248,15 @@ async function ensureSchemaTables(): Promise<void> {
     has_suppliers: string | null;
     has_password_col: string | null;
     has_music_data_col: string | null;
+    has_app_cost_col: string | null;
+    has_order_profit_col: string | null;
   }>(
     `SELECT to_regclass('public.store_settings') AS has_settings,
             to_regclass('public.supplier_providers') AS has_suppliers,
             (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'password_hash' LIMIT 1) AS has_password_col,
-            (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'store_settings' AND column_name = 'music_file_data' LIMIT 1) AS has_music_data_col`
+            (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'store_settings' AND column_name = 'music_file_data' LIMIT 1) AS has_music_data_col,
+            (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'apps' AND column_name = 'cost_rate_price_cents' LIMIT 1) AS has_app_cost_col,
+            (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'orders' AND column_name = 'profit_cents_snapshot' LIMIT 1) AS has_order_profit_col`
   );
   const row = check.rows[0];
   if (row?.has_settings && row?.has_suppliers) {
@@ -269,6 +273,22 @@ async function ensureSchemaTables(): Promise<void> {
           ADD COLUMN IF NOT EXISTS "music_file_name" text,
           ADD COLUMN IF NOT EXISTS "music_volume" integer DEFAULT 35 NOT NULL,
           ADD COLUMN IF NOT EXISTS "falling_gems_enabled" boolean DEFAULT true NOT NULL;
+      `);
+    }
+    if (!row.has_app_cost_col) {
+      await pool.query(`
+        ALTER TABLE "apps"
+          ADD COLUMN IF NOT EXISTS "cost_rate_price_cents" integer DEFAULT 0 NOT NULL,
+          ADD COLUMN IF NOT EXISTS "profit_margin_bps" integer DEFAULT 0 NOT NULL,
+          ADD COLUMN IF NOT EXISTS "tiered_pricing_enabled" boolean DEFAULT false NOT NULL,
+          ADD COLUMN IF NOT EXISTS "profit_tiers_json" text;
+      `);
+    }
+    if (!row.has_order_profit_col) {
+      await pool.query(`
+        ALTER TABLE "orders"
+          ADD COLUMN IF NOT EXISTS "cost_cents_snapshot" integer,
+          ADD COLUMN IF NOT EXISTS "profit_cents_snapshot" integer;
       `);
     }
     return;
@@ -406,6 +426,10 @@ async function ensureSchemaTables(): Promise<void> {
       "rate_coins" integer DEFAULT 1000 NOT NULL,
       "rate_price_cents" integer DEFAULT 100 NOT NULL,
       "min_coins" integer DEFAULT 100 NOT NULL,
+      "cost_rate_price_cents" integer DEFAULT 0 NOT NULL,
+      "profit_margin_bps" integer DEFAULT 0 NOT NULL,
+      "tiered_pricing_enabled" boolean DEFAULT false NOT NULL,
+      "profit_tiers_json" text,
       "verify_endpoint_url" text,
       "verify_api_key" text,
       "supplier_provider_id" integer REFERENCES "supplier_providers"("id") ON DELETE SET NULL,
@@ -491,6 +515,8 @@ async function ensureSchemaTables(): Promise<void> {
       "coins_amount_snapshot" integer NOT NULL,
       "bonus_coins_snapshot" integer DEFAULT 0 NOT NULL,
       "price_cents_snapshot" integer NOT NULL,
+      "cost_cents_snapshot" integer,
+      "profit_cents_snapshot" integer,
       "target_user_id" text NOT NULL,
       "target_account_name" text,
       "payment_method" text NOT NULL,

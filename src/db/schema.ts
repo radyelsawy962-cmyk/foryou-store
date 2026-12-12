@@ -128,6 +128,10 @@ export const apps = pgTable('apps', {
   rateCoins: integer('rate_coins').notNull().default(1000),
   ratePriceCents: integer('rate_price_cents').notNull().default(100),
   minCoins: integer('min_coins').notNull().default(100),
+  costRatePriceCents: integer('cost_rate_price_cents').notNull().default(0),
+  profitMarginBps: integer('profit_margin_bps').notNull().default(0),
+  tieredPricingEnabled: boolean('tiered_pricing_enabled').notNull().default(false),
+  profitTiersJson: text('profit_tiers_json'),
   verifyEndpointUrl: text('verify_endpoint_url'),
   verifyApiKey: text('verify_api_key'),
   supplierProviderId: integer('supplier_provider_id').references(
@@ -247,6 +251,8 @@ export const orders = pgTable('orders', {
   coinsAmountSnapshot: integer('coins_amount_snapshot').notNull(),
   bonusCoinsSnapshot: integer('bonus_coins_snapshot').notNull().default(0),
   priceCentsSnapshot: integer('price_cents_snapshot').notNull(),
+  costCentsSnapshot: integer('cost_cents_snapshot'),
+  profitCentsSnapshot: integer('profit_cents_snapshot'),
   targetUserId: text('target_user_id').notNull(),
   targetAccountName: text('target_account_name'),
   paymentMethod: text('payment_method').notNull(), // 'wallet' | 'card' | 'bank_transfer'

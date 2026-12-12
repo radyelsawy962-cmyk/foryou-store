@@ -21,10 +21,10 @@ import { OrderRecord, StoreApp, StoreSettings, VerifyIdResponse } from '../types
 import { AppArtwork } from './AppArtwork';
 import {
   ORDER_STATUS_META,
-  calculateCustomCoinsPriceCents,
   formatNumber,
   formatPriceUsd,
 } from '../utils/format';
+import { resolvePriceForCoinsWithTiers } from '../utils/pricing';
 import { useAuth } from '../context/AuthContext';
 
 interface TopUpViewProps {
@@ -114,9 +114,23 @@ export function TopUpView({
   const isQuantityReady =
     isValidCoinsInt && !isBelowMin && !isExceedsMax && !isOutOfStock && !appCompletelyOutOfStock;
 
-  const priceCents = isValidCoinsInt
-    ? calculateCustomCoinsPriceCents(parsedCoins, safeRateCoins, safeRatePriceCents)
-    : 0;
+  const tierPriceResolution = isValidCoinsInt
+    ? resolvePriceForCoinsWithTiers({
+        coinsAmount: parsedCoins,
+        rateCoins: safeRateCoins,
+        ratePriceCents: safeRatePriceCents,
+        tieredPricingEnabled: app.tieredPricingEnabled,
+        sellTiers: app.sellTiers,
+      })
+    : {
+        priceCents: 0,
+        basePriceCents: 0,
+        appliedSellRateCents: safeRatePriceCents,
+        matchedTier: null,
+      };
+  const priceCents = tierPriceResolution.priceCents;
+  const activeSellRateCents = tierPriceResolution.appliedSellRateCents;
+  const matchedSellTier = tierPriceResolution.matchedTier;
 
   const walletBalanceCents = profile?.walletBalanceCents ?? 0;
   const balanceAfterCents = walletBalanceCents - priceCents;
@@ -560,12 +574,14 @@ export function TopUpView({
 
                   {/* Rate Display */}
                   <div className="text-left shrink-0 rounded-xl bg-black/35 border border-[#FACC15]/25 px-3 py-2">
-                    <span className="block text-[10px] text-slate-400">سعر الصرف</span>
+                    <span className="block text-[10px] text-slate-400">
+                      {matchedSellTier ? 'سعر الشريحة المطبّقة' : 'سعر الصرف'}
+                    </span>
                     <span
                       dir="ltr"
                       className="font-mono-tabular text-xs sm:text-sm font-bold text-[#FACC15] block"
                     >
-                      {formatNumber(safeRateCoins)} = {formatPriceUsd(safeRatePriceCents)}
+                      {formatNumber(safeRateCoins)} = {formatPriceUsd(activeSellRateCents)}
                     </span>
                   </div>
                 </div>
@@ -800,12 +816,61 @@ export function TopUpView({
                     </p>
                   )}
 
+                  {/* Public Quantity Tiers (Safe Customer View - No Cost/Margin Info) */}
+                  {app.tieredPricingEnabled && app.sellTiers && app.sellTiers.length > 0 && (
+                    <div className="rounded-2xl bg-[#090C19]/90 border border-purple-400/20 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-bold text-purple-200 flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-[#FACC15]" />
+                          <span>أسعار الشرائح للكميات الكبيرة</span>
+                        </span>
+                        <span className="text-slate-400">تُطبَّق تلقائياً حسب الكمية</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {app.sellTiers.map((tier, idx) => {
+                          const isCurrent =
+                            matchedSellTier && matchedSellTier.minCoins === tier.minCoins;
+                          return (
+                            <button
+                              key={`${tier.minCoins}-${idx}`}
+                              type="button"
+                              onClick={() => handleCoinsChange(String(tier.minCoins))}
+                              className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-[11px] transition-all cursor-pointer ${
+                                isCurrent
+                                  ? 'bg-[#FACC15]/15 border-[#FACC15]/60 text-white'
+                                  : 'bg-[#07070D]/80 border-white/10 text-slate-300 hover:border-purple-400/40'
+                              }`}
+                            >
+                              <span className="truncate">
+                                من{' '}
+                                <span dir="ltr" className="font-mono-tabular font-bold text-white">
+                                  {formatNumber(tier.minCoins)}
+                                </span>
+                                {tier.label ? ` · ${tier.label}` : ''}
+                              </span>
+                              <span
+                                dir="ltr"
+                                className="font-mono-tabular font-bold text-[#FACC15] shrink-0"
+                              >
+                                {formatNumber(safeRateCoins)} = {formatPriceUsd(tier.sellRatePriceCents)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Live Luminous Price Calculation Card */}
                   <div className="shimmer-surface rounded-2xl bg-gradient-to-l from-[#1C153B]/90 via-[#12162F]/95 to-[#0D1022]/95 border border-[#FACC15]/30 p-3.5 sm:p-4 flex items-center justify-between gap-3">
                     <div className="space-y-0.5 min-w-0">
                       <span className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-200">
                         <Sparkles className="w-3.5 h-3.5 text-[#FACC15]" />
-                        <span>التكلفة الإجمالية حسب الكمية</span>
+                        <span>
+                          {matchedSellTier?.label
+                            ? `التكلفة (${matchedSellTier.label})`
+                            : 'التكلفة الإجمالية حسب الكمية'}
+                        </span>
                       </span>
                       <p className="text-[11px] sm:text-xs text-slate-300 truncate">
                         {isValidCoinsInt ? (
