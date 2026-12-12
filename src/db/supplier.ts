@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { assertSafePublicHttpsUrl } from '../lib/safe-http.ts';
 import { db } from './index.ts';
 import {
@@ -498,37 +498,62 @@ async function applySupplierOutcomeToOrder(input: {
     const [updated] = await tx
       .update(orders)
       .set(updateSet)
-      .where(eq(orders.id, existing.id))
+      .where(
+        shouldTransitionOrder
+          ? and(
+              eq(orders.id, existing.id),
+              ne(orders.status, 'completed'),
+              ne(orders.status, 'rejected')
+            )
+          : eq(orders.id, existing.id)
+      )
       .returning();
 
-    // Atomic refund if supplier explicitly rejected/cancelled the order
+    if (!updated) {
+      throw new Error('تم تحديث حالة الطلب مسبقاً.');
+    }
+
+    // Atomic refund if supplier explicitly rejected/cancelled the order (only once per orderNumber)
     if (shouldTransitionOrder && input.targetStatus === 'rejected') {
-      const refundCoins = existing.coinsAmountSnapshot + existing.bonusCoinsSnapshot;
-      await tx
-        .update(apps)
-        .set({
-          coinStock: sql`${apps.coinStock} + ${refundCoins}`,
-        })
-        .where(and(eq(apps.id, existing.appId), eq(apps.trackStock, true)));
+      const [existingRefund] = await tx
+        .select({ id: walletTransactions.id })
+        .from(walletTransactions)
+        .where(
+          and(
+            eq(walletTransactions.type, 'refund'),
+            eq(walletTransactions.referenceCode, existing.orderNumber)
+          )
+        )
+        .limit(1);
 
-      if (existing.paymentMethod === 'wallet' && existing.userId) {
-        const [refundedUser] = await tx
-          .update(users)
+      if (!existingRefund) {
+        const refundCoins = existing.coinsAmountSnapshot + existing.bonusCoinsSnapshot;
+        await tx
+          .update(apps)
           .set({
-            walletBalanceCents: sql`${users.walletBalanceCents} + ${existing.priceCentsSnapshot}`,
+            coinStock: sql`${apps.coinStock} + ${refundCoins}`,
           })
-          .where(eq(users.id, existing.userId))
-          .returning({ walletBalanceCents: users.walletBalanceCents });
+          .where(and(eq(apps.id, existing.appId), eq(apps.trackStock, true)));
 
-        if (refundedUser) {
-          await tx.insert(walletTransactions).values({
-            userId: existing.userId,
-            type: 'refund',
-            amountCents: existing.priceCentsSnapshot,
-            balanceAfterCents: refundedUser.walletBalanceCents,
-            descriptionAr: `استرداد تلقائي لطلب مرفوض من الموزع (${existing.orderNumber})`,
-            referenceCode: existing.orderNumber,
-          });
+        if (existing.paymentMethod === 'wallet' && existing.userId) {
+          const [refundedUser] = await tx
+            .update(users)
+            .set({
+              walletBalanceCents: sql`${users.walletBalanceCents} + ${existing.priceCentsSnapshot}`,
+            })
+            .where(eq(users.id, existing.userId))
+            .returning({ walletBalanceCents: users.walletBalanceCents });
+
+          if (refundedUser) {
+            await tx.insert(walletTransactions).values({
+              userId: existing.userId,
+              type: 'refund',
+              amountCents: existing.priceCentsSnapshot,
+              balanceAfterCents: refundedUser.walletBalanceCents,
+              descriptionAr: `استرداد تلقائي لطلب مرفوض من الموزع (${existing.orderNumber})`,
+              referenceCode: existing.orderNumber,
+            });
+          }
         }
       }
     }

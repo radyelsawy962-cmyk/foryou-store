@@ -92,6 +92,8 @@ app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
   next();
 });
 app.use(
@@ -144,12 +146,18 @@ function createRateLimiter(
 }
 
 const publicLookupLimiter = createRateLimiter(30, 60_000);
+const supportTicketLimiter = createRateLimiter(6, 10 * 60_000);
 const authEndpointLimiter = createRateLimiter(20, 10 * 60_000);
 const loginAccountLimiter = createRateLimiter(12, 15 * 60_000, (req) => {
   const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   return rawEmail ? `acct:${rawEmail}` : `ip:${getClientIp(req)}`;
 });
 const mutationLimiter = createRateLimiter(30, 60_000);
+
+function parsePositiveIntId(raw: unknown): number | null {
+  const num = Number(raw);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
 
 // Health check
 app.get('/api/health', (_req, res) => {
@@ -238,6 +246,9 @@ app.post('/api/account/password', authEndpointLimiter, requireAuth, async (req: 
     if (!req.dbUser) {
       return res.status(401).json({ error: 'غير مصرح.' });
     }
+    if (req.dbUser.isBanned) {
+      return res.status(403).json({ error: formatBanErrorMessage(req.dbUser) });
+    }
     const { currentPassword, newPassword } = req.body ?? {};
     const updatedUser = await updateUserPassword({
       userId: req.dbUser.id,
@@ -304,9 +315,9 @@ app.post(
       if (req.dbUser.isBanned) {
         return res.status(403).json({ error: formatBanErrorMessage(req.dbUser) });
       }
-      const invitationId = Number(req.params.id);
+      const invitationId = parsePositiveIntId(req.params.id);
       const { action } = req.body ?? {};
-      if (!Number.isInteger(invitationId) || (action !== 'accept' && action !== 'decline')) {
+      if (!invitationId || (action !== 'accept' && action !== 'decline')) {
         return res.status(400).json({ error: 'طلب الرد على الدعوة غير صالح.' });
       }
       const result = await respondToAdminInvitation({
@@ -383,7 +394,7 @@ app.post('/api/notifications/read', requireAuth, async (req: AuthRequest, res) =
 // Support / Complaints inbox
 app.post(
   '/api/support/tickets',
-  publicLookupLimiter,
+  supportTicketLimiter,
   optionalAuth,
   async (req: AuthRequest, res) => {
     try {
@@ -555,10 +566,13 @@ app.post('/api/verify-id', publicLookupLimiter, async (req, res) => {
   }
 });
 
-// Create a top-up order
-app.post('/api/orders', mutationLimiter, optionalAuth, async (req: AuthRequest, res) => {
+// Create a top-up order (authenticated users paying from platform wallet only)
+app.post('/api/orders', mutationLimiter, requireAuth, async (req: AuthRequest, res) => {
   try {
-    if (req.dbUser?.isBanned) {
+    if (!req.dbUser) {
+      return res.status(401).json({ error: 'غير مصرح.' });
+    }
+    if (req.dbUser.isBanned) {
       return res.status(403).json({ error: formatBanErrorMessage(req.dbUser) });
     }
     const {
@@ -646,11 +660,11 @@ app.get('/api/admin/overview', requireAdmin, async (req: AuthRequest, res) => {
   }
 });
 
-app.patch('/api/admin/orders/:id', requireAdmin, async (req, res) => {
+app.patch('/api/admin/orders/:id', requireAdmin, mutationLimiter, async (req, res) => {
   try {
-    const orderId = Number(req.params.id);
+    const orderId = parsePositiveIntId(req.params.id);
     const { status, adminNote } = req.body ?? {};
-    if (!Number.isInteger(orderId) || typeof status !== 'string') {
+    if (!orderId || typeof status !== 'string') {
       return res.status(400).json({ error: 'بيانات تحديث الطلب غير صالحة.' });
     }
     const updated = await updateOrderStatus(
@@ -831,13 +845,22 @@ app.delete('/api/admin/sections/:id', requireAdmin, async (req, res) => {
 
 app.post('/api/admin/section-items', requireAdmin, async (req, res) => {
   try {
-    const parsedSectionId = Number(req.body?.sectionId);
-    if (!Number.isInteger(parsedSectionId)) {
-      return res.status(400).json({ error: 'يرجى تحديد القسم التابع له العنصر.' });
+    const body = req.body ?? {};
+    const parsedSectionId = parsePositiveIntId(body.sectionId);
+    if (!parsedSectionId || typeof body.titleAr !== 'string') {
+      return res.status(400).json({ error: 'يرجى تحديد القسم التابع له العنصر وعنوانه.' });
     }
     const created = await createCustomSectionItem({
-      ...req.body,
       sectionId: parsedSectionId,
+      titleAr: body.titleAr,
+      subtitleAr: typeof body.subtitleAr === 'string' ? body.subtitleAr : undefined,
+      badgeText: typeof body.badgeText === 'string' ? body.badgeText : undefined,
+      priceText: typeof body.priceText === 'string' ? body.priceText : undefined,
+      imageUrl: typeof body.imageUrl === 'string' ? body.imageUrl : undefined,
+      targetType: typeof body.targetType === 'string' ? body.targetType : undefined,
+      targetValue: typeof body.targetValue === 'string' ? body.targetValue : null,
+      isActive: body.isActive !== undefined ? Boolean(body.isActive) : undefined,
+      sortOrder: Number.isFinite(Number(body.sortOrder)) ? Number(body.sortOrder) : undefined,
     });
     res.status(201).json({ item: created });
   } catch (error: unknown) {
@@ -1138,14 +1161,14 @@ app.post('/api/admin/users/ban', requireAdmin, async (req: AuthRequest, res) => 
 });
 
 // Admin approve/reject wallet deposit request
-app.patch('/api/admin/deposits/:id', requireAdmin, async (req: AuthRequest, res) => {
+app.patch('/api/admin/deposits/:id', requireAdmin, mutationLimiter, async (req: AuthRequest, res) => {
   try {
     if (!req.dbUser) {
       return res.status(401).json({ error: 'غير مصرح.' });
     }
-    const depositId = Number(req.params.id);
+    const depositId = parsePositiveIntId(req.params.id);
     const { action, adminNote } = req.body ?? {};
-    if (!Number.isInteger(depositId) || (action !== 'approve' && action !== 'reject')) {
+    if (!depositId || (action !== 'approve' && action !== 'reject')) {
       return res.status(400).json({ error: 'طلب مراجعة الإيداع غير صالح.' });
     }
     const deposit = await reviewWalletDepositRequest({
@@ -1162,7 +1185,7 @@ app.patch('/api/admin/deposits/:id', requireAdmin, async (req: AuthRequest, res)
 });
 
 // Admin manual wallet balance credit/debit
-app.post('/api/admin/users/wallet', requireAdmin, async (req: AuthRequest, res) => {
+app.post('/api/admin/users/wallet', requireAdmin, mutationLimiter, async (req: AuthRequest, res) => {
   try {
     if (!req.dbUser) {
       return res.status(401).json({ error: 'غير مصرح.' });
@@ -1171,10 +1194,12 @@ app.post('/api/admin/users/wallet', requireAdmin, async (req: AuthRequest, res) 
     if (action !== 'credit' && action !== 'debit') {
       return res.status(400).json({ error: 'نوع العملية غير صالح.' });
     }
+    const parsedTargetId = parsePositiveIntId(targetUserId);
     const updated = await adminAdjustUserWalletBalance({
-      targetUserId: Number.isInteger(Number(targetUserId))
-        ? Number(targetUserId)
-        : undefined,
+      actorUserId: req.dbUser.id,
+      actorIsOwner: req.dbUser.isOwner,
+      actorPlatformCode: req.dbUser.platformCode,
+      targetUserId: parsedTargetId ?? undefined,
       platformCode: typeof platformCode === 'string' ? platformCode : undefined,
       action,
       amountCents: Number(amountCents),

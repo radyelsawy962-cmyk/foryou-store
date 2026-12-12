@@ -211,7 +211,11 @@ export async function getUserById(userId: number, expectedPwv?: string) {
     const user = rows[0] ?? null;
     if (!user) return null;
 
-    if (expectedPwv && !verifyPasswordVersion(expectedPwv, user.passwordHash)) {
+    if (user.passwordHash) {
+      if (!expectedPwv || !verifyPasswordVersion(expectedPwv, user.passwordHash)) {
+        return null;
+      }
+    } else if (expectedPwv) {
       return null;
     }
 

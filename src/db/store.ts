@@ -89,6 +89,92 @@ async function notifyActiveAdmins(
   );
 }
 
+function hasValidImageMagicBytes(mimeRaw: string, buf: Buffer): boolean {
+  if (buf.length < 4) return false;
+  const mime = mimeRaw.toLowerCase();
+  if (mime === 'image/png') {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    );
+  }
+  if (mime === 'image/jpeg' || mime === 'image/jpg' || mime === 'image/pjpeg') {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mime === 'image/gif') {
+    const sig = buf.subarray(0, 6).toString('ascii');
+    return sig === 'GIF87a' || sig === 'GIF89a';
+  }
+  if (mime === 'image/webp') {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  if (mime === 'image/bmp') {
+    return buf[0] === 0x42 && buf[1] === 0x4d;
+  }
+  if (mime === 'image/avif') {
+    return buf.length >= 12 && buf.subarray(4, 8).toString('ascii') === 'ftyp';
+  }
+  if (mime === 'image/x-icon' || mime === 'image/vnd.microsoft.icon') {
+    return buf[0] === 0x00 && buf[1] === 0x00 && (buf[2] === 0x01 || buf[2] === 0x02) && buf[3] === 0x00;
+  }
+  return false;
+}
+
+function hasValidAudioMagicBytes(canonicalMime: string, buf: Buffer): boolean {
+  if (buf.length < 4) return false;
+  if (canonicalMime === 'audio/mpeg') {
+    const isId3 = buf.subarray(0, 3).toString('ascii') === 'ID3';
+    const isFrameSync = buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0;
+    return isId3 || isFrameSync;
+  }
+  if (canonicalMime === 'audio/wav') {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WAVE'
+    );
+  }
+  if (canonicalMime === 'audio/ogg') {
+    return buf.subarray(0, 4).toString('ascii') === 'OggS';
+  }
+  if (canonicalMime === 'audio/flac') {
+    return buf.subarray(0, 4).toString('ascii') === 'fLaC';
+  }
+  if (canonicalMime === 'audio/mp4') {
+    return buf.length >= 8 && buf.subarray(4, 8).toString('ascii') === 'ftyp';
+  }
+  if (canonicalMime === 'audio/webm') {
+    return buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+  }
+  if (canonicalMime === 'audio/aac') {
+    const isAdts = buf[0] === 0xff && (buf[1] & 0xf0) === 0xf0;
+    const isAdif = buf.subarray(0, 4).toString('ascii') === 'ADIF';
+    const isFtyp = buf.length >= 8 && buf.subarray(4, 8).toString('ascii') === 'ftyp';
+    return isAdts || isAdif || isFtyp;
+  }
+  if (canonicalMime === 'audio/amr') {
+    return buf.subarray(0, 5).toString('ascii') === '#!AMR';
+  }
+  if (canonicalMime === 'audio/3gpp' || canonicalMime === 'audio/3gpp2') {
+    return buf.length >= 8 && buf.subarray(4, 8).toString('ascii') === 'ftyp';
+  }
+  if (canonicalMime === 'audio/x-ms-wma') {
+    return buf[0] === 0x30 && buf[1] === 0x26 && buf[2] === 0xb2 && buf[3] === 0x75;
+  }
+  return false;
+}
+
 function validateImageUrlOrDataUrl(
   raw?: string | null,
   fallback = 'svg:default'
@@ -101,12 +187,15 @@ function validateImageUrlOrDataUrl(
     if (normalized.length > 3_200_000) {
       throw new Error('حجم الصورة المرفوعة يتجاوز الحد المسموح.');
     }
-    const validData =
-      /^data:image\/(png|jpeg|jpg|pjpeg|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*;base64,[A-Za-z0-9+/=]+$/i.test(
-        normalized
-      );
-    if (!validData) {
+    const match = normalized.match(
+      /^data:(image\/(?:png|jpeg|jpg|pjpeg|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon))(?:;[a-z0-9._-]+=[a-z0-9._-]+)*;base64,([A-Za-z0-9+/=]+)$/i
+    );
+    if (!match) {
       throw new Error('صيغة الصورة غير مدعومة. يرجى اختيار صورة صالحة.');
+    }
+    const headBytes = Buffer.from(match[2].slice(0, 64), 'base64');
+    if (!hasValidImageMagicBytes(match[1], headBytes)) {
+      throw new Error('محتوى ملف الصورة غير صالح أو تالف.');
     }
     return normalized;
   }
@@ -131,8 +220,8 @@ function validateImageUrlOrDataUrl(
   if (/^https:\/\/[^\s]+$/i.test(trimmed) && trimmed.length <= 1024) {
     try {
       const parsed = new URL(trimmed);
-      if (parsed.protocol === 'https:') {
-        return trimmed;
+      if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) {
+        return parsed.toString();
       }
     } catch {
       // Fall through to throw
@@ -150,10 +239,26 @@ function validateOptionalImageUrlOrDataUrl(raw?: string | null): string | null {
 function validateOptionalHttpsUrl(raw?: string | null): string | null {
   if (!raw || !raw.trim()) return null;
   const trimmed = raw.trim();
-  if (!/^https:\/\/[^\s]+$/.test(trimmed) || trimmed.length > 1024) {
+  if (trimmed.length > 1024 || /[\r\n\0]/.test(trimmed)) {
     throw new Error('يجب أن يبدأ الرابط الخارجي بـ https:// ويكون صحيحاً.');
   }
-  return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === 'https:' &&
+      !parsed.username &&
+      !parsed.password &&
+      parsed.hostname &&
+      parsed.hostname !== 'localhost' &&
+      !parsed.hostname.endsWith('.local') &&
+      !parsed.hostname.endsWith('.internal')
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    // Fall through
+  }
+  throw new Error('يجب أن يبدأ الرابط الخارجي بـ https:// ويكون صحيحاً.');
 }
 
 function sanitizeWhatsappPhone(raw?: string | null): string {
@@ -172,12 +277,16 @@ function validateReceiptDataUrl(dataUrl?: string | null): string | null {
     throw new Error('حجم صورة الإيصال يتجاوز الحد المسموح.');
   }
 
-  const validPrefix =
-    /^data:image\/(png|jpeg|jpg|pjpeg|webp|gif|avif|bmp)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*;base64,[A-Za-z0-9+/=]+$/i.test(
-      normalized
-    );
-  if (!validPrefix) {
+  const match = normalized.match(
+    /^data:(image\/(?:png|jpeg|jpg|pjpeg|webp|gif|avif|bmp))(?:;[a-z0-9._-]+=[a-z0-9._-]+)*;base64,([A-Za-z0-9+/=]+)$/i
+  );
+  if (!match) {
     throw new Error('صيغة صورة الإيصال غير صالحة. يرجى اختيار صورة صالحة.');
+  }
+
+  const headBytes = Buffer.from(match[2].slice(0, 64), 'base64');
+  if (!hasValidImageMagicBytes(match[1], headBytes)) {
+    throw new Error('ملف الإيصال المرفوع ليس صورة حقيقية صالحة.');
   }
 
   return normalized;
@@ -239,6 +348,11 @@ function validateAudioDataUrl(dataUrl?: string | null): string | null {
     );
   }
 
+  const headBytes = Buffer.from(match[2].slice(0, 64), 'base64');
+  if (!hasValidAudioMagicBytes(canonicalMime, headBytes)) {
+    throw new Error('محتوى الملف الصوتي غير صالح أو تالف.');
+  }
+
   return `data:${canonicalMime};base64,${match[2]}`;
 }
 
@@ -246,11 +360,19 @@ function validateAudioExternalUrl(raw?: string | null): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  if (/^https:\/\/[^\s]+$/i.test(trimmed) && trimmed.length <= 1024) {
+  if (trimmed.length <= 1024 && !/[\r\n\0]/.test(trimmed)) {
     try {
       const parsed = new URL(trimmed);
-      if (parsed.protocol === 'https:') {
-        return trimmed;
+      if (
+        parsed.protocol === 'https:' &&
+        !parsed.username &&
+        !parsed.password &&
+        parsed.hostname &&
+        parsed.hostname !== 'localhost' &&
+        !parsed.hostname.endsWith('.local') &&
+        !parsed.hostname.endsWith('.internal')
+      ) {
+        return parsed.toString();
       }
     } catch {
       // Fall through to throw
@@ -1167,7 +1289,11 @@ export async function createTopUpOrder(input: CreateOrderInput) {
     await ensureSeeded();
 
     const cleanTargetId = input.targetUserId.trim();
-    if (cleanTargetId.length < 4 || cleanTargetId.length > 32) {
+    if (
+      cleanTargetId.length < 4 ||
+      cleanTargetId.length > 32 ||
+      /[\r\n\t\0<>]/.test(cleanTargetId)
+    ) {
       throw new Error('رقم المعرف (ID) غير صالح.');
     }
 
@@ -1237,10 +1363,11 @@ export async function createTopUpOrder(input: CreateOrderInput) {
         const safeRatePriceCents = Math.max(1, app.ratePriceCents || 100);
         coinsAmount = requestedCoins;
         bonusCoins = 0;
-        priceCents = Math.max(
-          1,
-          Math.round((coinsAmount * safeRatePriceCents) / safeRateCoins)
-        );
+        const computedPrice = Math.round((coinsAmount * safeRatePriceCents) / safeRateCoins);
+        if (!Number.isSafeInteger(computedPrice) || computedPrice > 100_000_000) {
+          throw new Error('قيمة الطلب تتجاوز الحد المسموح للطلب الواحد.');
+        }
+        priceCents = Math.max(1, computedPrice);
         orderTitle = `${new Intl.NumberFormat('en-US').format(coinsAmount)} ${app.currencyUnit}`;
       } else if (input.packageId !== undefined && input.packageId !== null) {
         const [pkg] = await tx
@@ -1754,48 +1881,77 @@ export async function updateOrderStatus(
         throw new Error('الطلب غير موجود.');
       }
 
+      if (existing.status === 'rejected' && status !== 'rejected') {
+        throw new Error('لا يمكن إعادة فتح طلب مرفوض بعد استرداد قيمته للمحفظة.');
+      }
+
       const updateValues: Record<string, unknown> = {
         status,
         updatedAt: new Date(),
       };
       if (adminNote !== undefined) {
-        updateValues.adminNote = adminNote?.trim().slice(0, 300) || null;
+        updateValues.adminNote =
+          typeof adminNote === 'string' ? adminNote.trim().slice(0, 300) || null : null;
       }
 
       const [updated] = await tx
         .update(orders)
         .set(updateValues)
-        .where(eq(orders.id, orderId))
+        .where(
+          and(
+            eq(orders.id, orderId),
+            status === 'rejected'
+              ? ne(orders.status, 'rejected')
+              : eq(orders.status, existing.status)
+          )
+        )
         .returning();
 
-      // Refund wallet and tracked coin stock atomically if rejecting an order that wasn't already rejected
+      if (!updated) {
+        throw new Error('تم تحديث حالة هذا الطلب بالفعل في عملية متزامنة أخرى.');
+      }
+
+      // Refund wallet and tracked coin stock atomically (and only once per orderNumber)
       if (existing.status !== 'rejected' && status === 'rejected') {
-        const refundCoins = existing.coinsAmountSnapshot + existing.bonusCoinsSnapshot;
-        await tx
-          .update(apps)
-          .set({
-            coinStock: sql`${apps.coinStock} + ${refundCoins}`,
-          })
-          .where(and(eq(apps.id, existing.appId), eq(apps.trackStock, true)));
+        const [existingRefund] = await tx
+          .select({ id: walletTransactions.id })
+          .from(walletTransactions)
+          .where(
+            and(
+              eq(walletTransactions.type, 'refund'),
+              eq(walletTransactions.referenceCode, existing.orderNumber)
+            )
+          )
+          .limit(1);
 
-        if (existing.paymentMethod === 'wallet' && existing.userId) {
-          const [refundedUser] = await tx
-            .update(users)
+        if (!existingRefund) {
+          const refundCoins = existing.coinsAmountSnapshot + existing.bonusCoinsSnapshot;
+          await tx
+            .update(apps)
             .set({
-              walletBalanceCents: sql`${users.walletBalanceCents} + ${existing.priceCentsSnapshot}`,
+              coinStock: sql`${apps.coinStock} + ${refundCoins}`,
             })
-            .where(eq(users.id, existing.userId))
-            .returning({ walletBalanceCents: users.walletBalanceCents });
+            .where(and(eq(apps.id, existing.appId), eq(apps.trackStock, true)));
 
-          if (refundedUser) {
-            await tx.insert(walletTransactions).values({
-              userId: existing.userId,
-              type: 'refund',
-              amountCents: existing.priceCentsSnapshot,
-              balanceAfterCents: refundedUser.walletBalanceCents,
-              descriptionAr: `استرداد قيمة طلب مرفوض (${existing.orderNumber})`,
-              referenceCode: existing.orderNumber,
-            });
+          if (existing.paymentMethod === 'wallet' && existing.userId) {
+            const [refundedUser] = await tx
+              .update(users)
+              .set({
+                walletBalanceCents: sql`${users.walletBalanceCents} + ${existing.priceCentsSnapshot}`,
+              })
+              .where(eq(users.id, existing.userId))
+              .returning({ walletBalanceCents: users.walletBalanceCents });
+
+            if (refundedUser) {
+              await tx.insert(walletTransactions).values({
+                userId: existing.userId,
+                type: 'refund',
+                amountCents: existing.priceCentsSnapshot,
+                balanceAfterCents: refundedUser.walletBalanceCents,
+                descriptionAr: `استرداد قيمة طلب مرفوض (${existing.orderNumber})`,
+                referenceCode: existing.orderNumber,
+              });
+            }
           }
         }
       }
@@ -2019,7 +2175,12 @@ export async function createStoreApp(input: CreateAppInput) {
         .where(eq(apps.id, created.id))
         .limit(1);
 
-      return normalized ?? created;
+      const resultRow = normalized ?? created;
+      const { verifyApiKey, ...safeApp } = resultRow;
+      return {
+        ...safeApp,
+        hasVerifyApiKey: Boolean(verifyApiKey),
+      };
     });
   } catch (error) {
     if (error instanceof Error && error.message && !error.message.includes('Failed')) {
@@ -2230,7 +2391,11 @@ export async function updateAppCoinVault(
         .where(eq(apps.id, appId))
         .returning();
 
-      return updated;
+      const { verifyApiKey, ...safeUpdated } = updated;
+      return {
+        ...safeUpdated,
+        hasVerifyApiKey: Boolean(verifyApiKey),
+      };
     });
   } catch (error) {
     if (error instanceof Error && error.message && !error.message.includes('Failed')) {
@@ -2945,7 +3110,8 @@ export async function applyUserBan(input: {
         })
         .where(eq(users.id, targetRow.id))
         .returning();
-      return unbanned;
+      const { passwordHash: _ph1, ...safeUnbanned } = unbanned;
+      return safeUnbanned;
     }
 
     const days = BAN_DURATION_DAYS[input.duration];
@@ -2963,7 +3129,8 @@ export async function applyUserBan(input: {
       .where(eq(users.id, targetRow.id))
       .returning();
 
-    return banned;
+    const { passwordHash: _ph2, ...safeBanned } = banned;
+    return safeBanned;
   } catch (error) {
     if (error instanceof Error && error.message && !error.message.includes('Failed')) {
       throw error;
@@ -3133,7 +3300,8 @@ export async function removeAdminMember(targetUserId: number, ownerUserId: numbe
       .where(eq(users.id, target.id))
       .returning();
 
-    return updated;
+    const { passwordHash: _ph, ...safeUpdated } = updated;
+    return safeUpdated;
   } catch (error) {
     if (error instanceof Error && error.message && !error.message.includes('Failed')) {
       throw error;
@@ -3323,32 +3491,69 @@ export async function createWalletDepositRequest(input: {
       throw new Error('يرجى إرفاق صورة إيصال التحويل لإرسال طلب الإيداع.');
     }
 
-    const depositNumber = `DEP-${crypto.randomInt(100000, 999999)}`;
+    const receiptMd5 = crypto.createHash('md5').update(sanitizedReceipt).digest('hex');
 
-    const [created] = await db
-      .insert(walletDeposits)
-      .values({
-        depositNumber,
-        userId: input.userId,
-        method: methodRow.slug,
-        methodNameSnapshot: methodRow.nameAr,
-        amountCents: parsedAmountCents,
-        localAmountText: input.localAmountText?.trim().slice(0, 60) || null,
-        senderReference: cleanSender,
-        receiptImageData: sanitizedReceipt,
-        customerNote: input.customerNote?.trim().slice(0, 300) || null,
-        status: 'pending',
-      })
-      .returning();
+    return await db.transaction(async (tx) => {
+      const [{ pendingCount }] = await tx
+        .select({ pendingCount: sql<number>`count(*)::int` })
+        .from(walletDeposits)
+        .where(
+          and(
+            eq(walletDeposits.userId, input.userId),
+            eq(walletDeposits.status, 'pending')
+          )
+        );
 
-    await notifyActiveAdmins(db, {
-      type: 'deposit_new',
-      title: `طلب إيداع محفظة جديد ${depositNumber}`,
-      body: `مبلغ $${(parsedAmountCents / 100).toFixed(2)} عبر ${methodRow.nameAr} — بانتظار المراجعة`,
-      linkPath: '/admin',
+      if (pendingCount >= 5) {
+        throw new Error(
+          'لديك 5 طلبات إيداع قيد المراجعة حالياً. يرجى انتظار مراجعة الطلبات السابقة أولاً.'
+        );
+      }
+
+      const [duplicateReceipt] = await tx
+        .select({ id: walletDeposits.id })
+        .from(walletDeposits)
+        .where(
+          and(
+            inArray(walletDeposits.status, ['pending', 'approved']),
+            sql`md5(${walletDeposits.receiptImageData}) = ${receiptMd5}`
+          )
+        )
+        .limit(1);
+
+      if (duplicateReceipt) {
+        throw new Error(
+          'صورة الإيصال هذه مستخدمة بالفعل في طلب إيداع سابق أو قيد المراجعة. يرجى رفع صورة إيصال التحويل الجديد.'
+        );
+      }
+
+      const depositNumber = `DEP-${crypto.randomInt(10_000_000, 99_999_999)}`;
+
+      const [created] = await tx
+        .insert(walletDeposits)
+        .values({
+          depositNumber,
+          userId: input.userId,
+          method: methodRow.slug,
+          methodNameSnapshot: methodRow.nameAr,
+          amountCents: parsedAmountCents,
+          localAmountText: input.localAmountText?.trim().slice(0, 60) || null,
+          senderReference: cleanSender,
+          receiptImageData: sanitizedReceipt,
+          customerNote: input.customerNote?.trim().slice(0, 300) || null,
+          status: 'pending',
+        })
+        .returning();
+
+      await notifyActiveAdmins(tx, {
+        type: 'deposit_new',
+        title: `طلب إيداع محفظة جديد ${depositNumber}`,
+        body: `مبلغ $${(parsedAmountCents / 100).toFixed(2)} عبر ${methodRow.nameAr} — بانتظار المراجعة`,
+        linkPath: '/admin',
+      });
+
+      return created;
     });
-
-    return created;
   } catch (error) {
     if (error instanceof Error && error.message && !error.message.includes('Failed')) {
       throw error;
@@ -3462,6 +3667,9 @@ export async function reviewWalletDepositRequest(input: {
 }
 
 export async function adminAdjustUserWalletBalance(input: {
+  actorUserId: number;
+  actorIsOwner: boolean;
+  actorPlatformCode?: string | null;
   targetUserId?: number;
   platformCode?: string;
   action: 'credit' | 'debit';
@@ -3497,6 +3705,18 @@ export async function adminAdjustUserWalletBalance(input: {
         throw new Error('لم يتم العثور على المستخدم المطلوب. تأكد من الـ ID.');
       }
 
+      if (!input.actorIsOwner) {
+        if (isOwnerEmail(targetRow.email) || targetRow.role === 'admin' || targetRow.id === input.actorUserId) {
+          throw new Error('يمكن لمالك المنصة الرئيسي فقط تعديل أرصدة حسابات الإدارة أو حسابه الشخصي.');
+        }
+      }
+
+      const actorTag = input.actorPlatformCode ? ` [${input.actorPlatformCode}]` : '';
+      const cleanReason =
+        typeof input.reason === 'string' && input.reason.trim()
+          ? input.reason.trim().slice(0, 180)
+          : '';
+
       if (input.action === 'credit') {
         const [updated] = await tx
           .update(users)
@@ -3506,13 +3726,15 @@ export async function adminAdjustUserWalletBalance(input: {
           .where(eq(users.id, targetRow.id))
           .returning();
 
+        const { passwordHash: _ph, ...safeUpdated } = updated;
+
         await tx.insert(walletTransactions).values({
           userId: targetRow.id,
           type: 'admin_credit',
           amountCents: parsedCents,
           balanceAfterCents: updated.walletBalanceCents,
           descriptionAr:
-            input.reason?.trim().slice(0, 200) || 'إضافة رصيد إدارية إلى المحفظة',
+            (cleanReason || 'إضافة رصيد إدارية إلى المحفظة') + actorTag,
           referenceCode: targetRow.platformCode,
         });
 
@@ -3520,12 +3742,11 @@ export async function adminAdjustUserWalletBalance(input: {
           userId: targetRow.id,
           type: 'wallet_adjust',
           title: `تمت إضافة +$${(parsedCents / 100).toFixed(2)} إلى محفظتك`,
-          body:
-            input.reason?.trim().slice(0, 200) || 'إضافة رصيد إدارية إلى محفظتك بالمنصة.',
+          body: cleanReason || 'إضافة رصيد إدارية إلى محفظتك بالمنصة.',
           linkPath: '/wallet',
         });
 
-        return updated;
+        return safeUpdated;
       }
 
       const [updated] = await tx
@@ -3545,13 +3766,14 @@ export async function adminAdjustUserWalletBalance(input: {
         throw new Error('رصيد محفظة المستخدم الحالي أقل من المبلغ المطلوب خصمه.');
       }
 
+      const { passwordHash: _ph, ...safeUpdated } = updated;
+
       await tx.insert(walletTransactions).values({
         userId: targetRow.id,
         type: 'admin_debit',
         amountCents: -parsedCents,
         balanceAfterCents: updated.walletBalanceCents,
-        descriptionAr:
-          input.reason?.trim().slice(0, 200) || 'خصم رصيد إداري من المحفظة',
+        descriptionAr: (cleanReason || 'خصم رصيد إداري من المحفظة') + actorTag,
         referenceCode: targetRow.platformCode,
       });
 
@@ -3559,11 +3781,11 @@ export async function adminAdjustUserWalletBalance(input: {
         userId: targetRow.id,
         type: 'wallet_adjust',
         title: `تم خصم -$${(parsedCents / 100).toFixed(2)} من محفظتك`,
-        body: input.reason?.trim().slice(0, 200) || 'تعديل رصيد إداري على محفظتك بالمنصة.',
+        body: cleanReason || 'تعديل رصيد إداري على محفظتك بالمنصة.',
         linkPath: '/wallet',
       });
 
-      return updated;
+      return safeUpdated;
     });
   } catch (error) {
     if (error instanceof Error && error.message && !error.message.includes('Failed')) {
