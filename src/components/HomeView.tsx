@@ -266,7 +266,7 @@ export function HomeView({
 
             <div className="absolute inset-0 p-3.5 sm:p-6 lg:p-7 flex flex-col justify-between pointer-events-none">
               <div className="flex items-center gap-2.5 sm:gap-3">
-                <BrandLogo sizeClass="w-9 h-9 sm:w-12 sm:h-12" />
+                <BrandLogo sizeClass="w-11 h-11 sm:w-14 sm:h-14" />
                 <div className="text-xs sm:text-sm font-extrabold tracking-wide text-[#FACC15]">
                   {currentSlide.badge}
                 </div>
@@ -385,7 +385,7 @@ export function HomeView({
 
             <div className="absolute top-2.5 right-2.5 left-2.5 sm:top-3.5 sm:right-3.5 sm:left-3.5 z-20 flex items-center justify-between gap-1.5">
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                <BrandLogo sizeClass="w-7 h-7 sm:w-9 sm:h-9" />
+                <BrandLogo sizeClass="w-9 h-9 sm:w-11 sm:h-11" />
                 <span className="hidden sm:inline font-display font-extrabold text-xs text-[#FACC15] truncate">
                   FOR YOU
                 </span>
@@ -452,7 +452,7 @@ export function HomeView({
 
             <div className="absolute top-2.5 right-2.5 left-2.5 sm:top-3.5 sm:right-3.5 sm:left-3.5 z-20 flex items-center justify-between gap-1.5">
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                <BrandLogo sizeClass="w-7 h-7 sm:w-9 sm:h-9" />
+                <BrandLogo sizeClass="w-9 h-9 sm:w-11 sm:h-11" />
                 <span className="hidden sm:inline font-display font-extrabold text-xs text-[#FACC15] truncate">
                   FOR YOU
                 </span>

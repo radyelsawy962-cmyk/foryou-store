@@ -252,6 +252,7 @@ async function ensureSchemaTables(): Promise<void> {
     has_order_profit_col: string | null;
     has_audit_logs: string | null;
     has_vip_spotlights: string | null;
+    has_beta_notice_col: string | null;
   }>(
     `SELECT to_regclass('public.store_settings') AS has_settings,
             to_regclass('public.supplier_providers') AS has_suppliers,
@@ -260,7 +261,8 @@ async function ensureSchemaTables(): Promise<void> {
             (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'apps' AND column_name = 'cost_rate_price_cents' LIMIT 1) AS has_app_cost_col,
             (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'orders' AND column_name = 'profit_cents_snapshot' LIMIT 1) AS has_order_profit_col,
             to_regclass('public.admin_audit_logs') AS has_audit_logs,
-            to_regclass('public.vip_spotlights') AS has_vip_spotlights`
+            to_regclass('public.vip_spotlights') AS has_vip_spotlights,
+            (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'store_settings' AND column_name = 'beta_notice_enabled' LIMIT 1) AS has_beta_notice_col`
   );
   const row = check.rows[0];
   if (row?.has_settings && row?.has_suppliers) {
@@ -277,6 +279,13 @@ async function ensureSchemaTables(): Promise<void> {
           ADD COLUMN IF NOT EXISTS "music_file_name" text,
           ADD COLUMN IF NOT EXISTS "music_volume" integer DEFAULT 35 NOT NULL,
           ADD COLUMN IF NOT EXISTS "falling_gems_enabled" boolean DEFAULT true NOT NULL;
+      `);
+    }
+    if (!row.has_beta_notice_col) {
+      await pool.query(`
+        ALTER TABLE "store_settings"
+          ADD COLUMN IF NOT EXISTS "beta_notice_enabled" boolean DEFAULT true NOT NULL,
+          ADD COLUMN IF NOT EXISTS "beta_notice_message" text DEFAULT 'أهلاً بكم في منصة FOR YOU STORE! المنصة حالياً في فترة تجريبية للمعاينة وليست قيد التشغيل الفعلي بعد. نسعد بتجربتكم لتسجيل الدخول وتصفح المنصة وإرسال آرائكم حول سهولة الاستخدام أو أي تعديل تقترحونه.' NOT NULL;
       `);
     }
     if (!row.has_app_cost_col) {
@@ -639,6 +648,8 @@ async function ensureSchemaTables(): Promise<void> {
       "falling_gems_enabled" boolean DEFAULT true NOT NULL,
       "maintenance_mode" boolean DEFAULT false NOT NULL,
       "maintenance_message" text DEFAULT 'عذراً، جاري تحديث المنصة حالياً لإضافة مزايا وتحسينات جديدة. سنعود للعمل خلال دقائق.' NOT NULL,
+      "beta_notice_enabled" boolean DEFAULT true NOT NULL,
+      "beta_notice_message" text DEFAULT 'أهلاً بكم في منصة FOR YOU STORE! المنصة حالياً في فترة تجريبية للمعاينة وليست قيد التشغيل الفعلي بعد. نسعد بتجربتكم لتسجيل الدخول وتصفح المنصة وإرسال آرائكم حول سهولة الاستخدام أو أي تعديل تقترحونه.' NOT NULL,
       "updated_at" timestamp DEFAULT now() NOT NULL
     );
 

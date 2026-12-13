@@ -29,6 +29,7 @@ import { CustomSectionView } from './components/CustomSectionView';
 import { FallingGemsBackground } from './components/FallingGemsBackground';
 import { AppSplashScreen } from './components/AppSplashScreen';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { BetaTrialWelcomeAndFeedback } from './components/BetaTrialBannerAndModal';
 import { ambientMusic } from './utils/backgroundMusic';
 import { formatDateTimeAr } from './utils/format';
 
@@ -573,6 +574,15 @@ function StorefrontShell() {
                   authError={authError}
                   isInAppBrowser={isInAppBrowser}
                   onClose={clearAuthError}
+                />
+              )}
+
+              {(settings?.betaNoticeEnabled ?? true) && pathname !== '/admin' && (
+                <BetaTrialWelcomeAndFeedback
+                  betaMessage={
+                    settings?.betaNoticeMessage ||
+                    'أهلاً بكم في منصة FOR YOU STORE! المنصة حالياً في فترة تجريبية للمعاينة وليست قيد التشغيل الفعلي بعد. نسعد بتجربتكم لتسجيل الدخول وتصفح المنصة وإرسال آرائكم حول سهولة الاستخدام أو أي تعديل تقترحونه.'
+                  }
                 />
               )}
 

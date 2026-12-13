@@ -46,7 +46,7 @@ export function BottomDock({
             type="button"
             onClick={onQuickTopUp}
             aria-label="شحن تطبيقات"
-            className="shimmer-btn -mt-6 w-14 h-14 rounded-full bg-gradient-to-tr from-[#7C3AED] via-[#8B5CF6] to-[#FACC15] p-0.5 border-2 border-[#07070D] flex items-center justify-center shadow-[0_0_26px_rgba(139,92,246,0.75)] cursor-pointer"
+            className="shimmer-btn -mt-7 w-16 h-16 rounded-full bg-gradient-to-tr from-[#7C3AED] via-[#8B5CF6] to-[#FACC15] p-0.5 border-2 border-[#07070D] flex items-center justify-center shadow-[0_0_28px_rgba(139,92,246,0.82)] cursor-pointer"
           >
             <BrandLogo sizeClass="w-full h-full" roundedFull />
           </button>

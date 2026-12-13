@@ -439,6 +439,8 @@ async function getSafeMainStoreSettings(includeInternalBankFields = false) {
       fallingGemsEnabled: storeSettings.fallingGemsEnabled,
       maintenanceMode: storeSettings.maintenanceMode,
       maintenanceMessage: storeSettings.maintenanceMessage,
+      betaNoticeEnabled: storeSettings.betaNoticeEnabled,
+      betaNoticeMessage: storeSettings.betaNoticeMessage,
       updatedAt: storeSettings.updatedAt,
     })
     .from(storeSettings)
@@ -3103,6 +3105,8 @@ export async function updateMainStoreSettings(patch: {
   fallingGemsEnabled?: boolean;
   maintenanceMode?: boolean;
   maintenanceMessage?: string;
+  betaNoticeEnabled?: boolean;
+  betaNoticeMessage?: string;
 }) {
   try {
     await ensureSeeded();
@@ -3256,6 +3260,14 @@ export async function updateMainStoreSettings(patch: {
 
     if (patch.maintenanceMessage !== undefined && patch.maintenanceMessage.trim()) {
       updateSet.maintenanceMessage = patch.maintenanceMessage.trim().slice(0, 320);
+    }
+
+    if (patch.betaNoticeEnabled !== undefined) {
+      updateSet.betaNoticeEnabled = Boolean(patch.betaNoticeEnabled);
+    }
+
+    if (patch.betaNoticeMessage !== undefined && patch.betaNoticeMessage.trim()) {
+      updateSet.betaNoticeMessage = patch.betaNoticeMessage.trim().slice(0, 600);
     }
 
     await db

@@ -332,6 +332,12 @@ export const storeSettings = pgTable('store_settings', {
     .default(
       'عذراً، جاري تحديث المنصة حالياً لإضافة مزايا وتحسينات جديدة. سنعود للعمل خلال دقائق.'
     ),
+  betaNoticeEnabled: boolean('beta_notice_enabled').notNull().default(true),
+  betaNoticeMessage: text('beta_notice_message')
+    .notNull()
+    .default(
+      'أهلاً بكم في منصة FOR YOU STORE! المنصة حالياً في فترة تجريبية للمعاينة وليست قيد التشغيل الفعلي بعد. نسعد بتجربتكم لتسجيل الدخول وتصفح المنصة وإرسال آرائكم حول سهولة الاستخدام أو أي تعديل تقترحونه.'
+    ),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 

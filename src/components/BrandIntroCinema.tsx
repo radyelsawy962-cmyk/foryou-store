@@ -633,7 +633,7 @@ export function BrandIntroCinema() {
             aria-hidden="true"
             className="cinema-core-glow absolute -inset-2 rounded-xl bg-[#FACC15]/25 blur-md"
           />
-          <BrandLogo sizeClass="relative w-9 h-9 sm:w-12 sm:h-12" />
+          <BrandLogo sizeClass="relative w-12 h-12 sm:w-16 sm:h-16" />
         </div>
 
         {/* Bottom Arabic Subtitle */}

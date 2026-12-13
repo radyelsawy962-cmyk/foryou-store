@@ -327,6 +327,8 @@ export interface StoreSettings {
   fallingGemsEnabled: boolean;
   maintenanceMode: boolean;
   maintenanceMessage: string;
+  betaNoticeEnabled?: boolean;
+  betaNoticeMessage?: string;
   updatedAt: string;
 }
 

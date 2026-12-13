@@ -11,6 +11,7 @@ import {
   Download,
   Edit3,
   Eye,
+  FlaskConical,
   History,
   ImagePlus,
   KeyRound,
@@ -230,6 +231,7 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
   const [stockAmountDrafts, setStockAmountDrafts] = useState<Record<number, string>>({});
   const [stockBusyAppId, setStockBusyAppId] = useState<number | null>(null);
   const [savingMaintenance, setSavingMaintenance] = useState(false);
+  const [savingBetaNotice, setSavingBetaNotice] = useState(false);
 
   // Users & Ban Management state
   const [userSearchQuery, setUserSearchQuery] = useState('');
@@ -379,6 +381,8 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
     fallingGemsEnabled: boolean;
     maintenanceMode: boolean;
     maintenanceMessage: string;
+    betaNoticeEnabled: boolean;
+    betaNoticeMessage: string;
   }>({
     announcementText: '',
     announcementEnabled: true,
@@ -401,6 +405,9 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
     maintenanceMode: false,
     maintenanceMessage:
       'عذراً، جاري تحديث المنصة حالياً لإضافة مزايا وتحسينات جديدة. سنعود للعمل خلال دقائق.',
+    betaNoticeEnabled: true,
+    betaNoticeMessage:
+      'أهلاً بكم في منصة FOR YOU STORE! المنصة حالياً في فترة تجريبية للمعاينة وليست قيد التشغيل الفعلي بعد. نسعد بتجربتكم لتسجيل الدخول وتصفح المنصة وإرسال آرائكم حول سهولة الاستخدام أو أي تعديل تقترحونه.',
   });
   const [pendingMusicFileData, setPendingMusicFileData] = useState<string | null>(null);
   const [musicNotice, setMusicNotice] = useState<{
@@ -569,6 +576,11 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
           maintenanceMessage:
             s.maintenanceMessage ||
             'عذراً، جاري تحديث المنصة حالياً لإضافة مزايا وتحسينات جديدة. سنعود للعمل خلال دقائق.',
+          betaNoticeEnabled:
+            typeof s.betaNoticeEnabled === 'boolean' ? s.betaNoticeEnabled : true,
+          betaNoticeMessage:
+            s.betaNoticeMessage ||
+            'أهلاً بكم في منصة FOR YOU STORE! المنصة حالياً في فترة تجريبية للمعاينة وليست قيد التشغيل الفعلي بعد. نسعد بتجربتكم لتسجيل الدخول وتصفح المنصة وإرسال آرائكم حول سهولة الاستخدام أو أي تعديل تقترحونه.',
         });
         setPendingMusicFileData(null);
       }
@@ -1092,6 +1104,77 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
       setError('تعذر الاتصال بالخادم لحفظ رسالة التحديث.');
     } finally {
       setSavingMaintenance(false);
+    }
+  };
+
+  const handleToggleBetaNotice = async (nextEnabled: boolean) => {
+    setSavingBetaNotice(true);
+    setError(null);
+    try {
+      const token = await getToken();
+      if (!token) {
+        setError('انتهت جلسة الدخول.');
+        return;
+      }
+      const res = await fetch('/api/admin/settings', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          betaNoticeEnabled: nextEnabled,
+          betaNoticeMessage: settingsDraft.betaNoticeMessage.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'تعذر تحديث حالة رسالة الفترة التجريبية.');
+        return;
+      }
+      await fetchOverview();
+      onCatalogUpdated();
+      notify(
+        nextEnabled
+          ? 'تم تفعيل رسالة الترحيب والتقييم التجريبي للزوار والأصدقاء.'
+          : 'تمت إزالة رسالة الفترة التجريبية عن الواجهة بالكامل!'
+      );
+    } catch {
+      setError('تعذر الاتصال بالخادم.');
+    } finally {
+      setSavingBetaNotice(false);
+    }
+  };
+
+  const handleSaveBetaMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingBetaNotice(true);
+    setError(null);
+    try {
+      const token = await getToken();
+      if (!token) return;
+      const res = await fetch('/api/admin/settings', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          betaNoticeMessage: settingsDraft.betaNoticeMessage.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'تعذر حفظ نص رسالة الترحيب.');
+        return;
+      }
+      await fetchOverview();
+      onCatalogUpdated();
+      notify('تم حفظ نص رسالة الترحيب بالفترة التجريبية بنجاح.');
+    } catch {
+      setError('تعذر الاتصال بالخادم.');
+    } finally {
+      setSavingBetaNotice(false);
     }
   };
 
@@ -2603,6 +2686,93 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
             className="px-4 h-9 rounded-lg bg-white/10 hover:bg-white/18 border border-white/15 text-xs font-semibold text-white shrink-0 cursor-pointer"
           >
             حفظ رسالة التحديث
+          </button>
+        </form>
+      </section>
+
+      {/* Beta Trial Welcome & Feedback Control Strip */}
+      <section
+        className={`shimmer-surface rounded-2xl border p-4 sm:p-5 space-y-3 transition-colors ${
+          settingsDraft.betaNoticeEnabled
+            ? 'bg-gradient-to-l from-[#1C123B]/90 via-[#12121F]/95 to-[#1B1508]/90 border-[#FACC15]/45'
+            : 'bg-[#12121F]/90 border-purple-400/20'
+        }`}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                settingsDraft.betaNoticeEnabled
+                  ? 'bg-[#FACC15]/20 text-[#FACC15]'
+                  : 'bg-white/10 text-slate-400'
+              }`}
+            >
+              <FlaskConical className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display font-bold text-sm sm:text-base text-white">
+                  رسالة الترحيب والفترة التجريبية (جمع آراء الأصدقاء)
+                </h2>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                    settingsDraft.betaNoticeEnabled
+                      ? 'bg-[#FACC15]/20 text-[#FACC15]'
+                      : 'bg-slate-500/20 text-slate-300'
+                  }`}
+                >
+                  {settingsDraft.betaNoticeEnabled ? 'مفعّلة وتظهر للزوار' : 'متوقفة / مخفية'}
+                </span>
+              </div>
+              <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5">
+                تعرض للزوار نافذة ترحيب تبلغهم أن المنصة في فترة تجريبية وتتيح لهم إرسال تقييمهم مباشرة إلى تبويب «الشكاوى والرسائل». يمكنك إزالتها بضغطة واحدة عند التشغيل الرسمي.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={savingBetaNotice}
+            onClick={() => {
+              void handleToggleBetaNotice(!settingsDraft.betaNoticeEnabled);
+            }}
+            className={`shimmer-btn px-4 py-2.5 rounded-xl font-display font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer disabled:opacity-50 ${
+              settingsDraft.betaNoticeEnabled
+                ? 'bg-rose-500 hover:bg-rose-400 text-white'
+                : 'bg-emerald-500 hover:bg-emerald-400 text-[#07070D]'
+            }`}
+          >
+            <FlaskConical className="w-4 h-4" />
+            <span>
+              {settingsDraft.betaNoticeEnabled
+                ? 'إزالة رسالة الفترة التجريبية'
+                : 'تفعيل رسالة الفترة التجريبية'}
+            </span>
+          </button>
+        </div>
+
+        <form
+          onSubmit={handleSaveBetaMessage}
+          className="flex flex-col sm:flex-row gap-2.5 pt-2 border-t border-white/8"
+        >
+          <input
+            type="text"
+            value={settingsDraft.betaNoticeMessage}
+            onChange={(e) =>
+              setSettingsDraft((prev) => ({
+                ...prev,
+                betaNoticeMessage: e.target.value,
+              }))
+            }
+            placeholder="نص رسالة الترحيب للزوار في الفترة التجريبية..."
+            className="flex-1 h-9 px-3 rounded-lg bg-[#07070D] border border-white/15 text-white text-xs"
+          />
+          <button
+            type="submit"
+            disabled={savingBetaNotice}
+            className="px-4 h-9 rounded-lg bg-white/10 hover:bg-white/18 border border-white/15 text-xs font-semibold text-white shrink-0 cursor-pointer"
+          >
+            حفظ نص الترحيب
           </button>
         </form>
       </section>

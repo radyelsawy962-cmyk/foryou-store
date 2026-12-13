@@ -239,14 +239,14 @@ export function Header({
   return (
     <header className="sticky top-0 z-40 w-full">
       <div className="shimmer-surface bg-gradient-to-l from-[#1C123B]/95 via-[#2A1759]/95 to-[#150F2B]/95 backdrop-blur-xl border-b border-purple-300/20 rounded-b-2xl sm:rounded-b-3xl shadow-[0_10px_35px_-12px_rgba(139,92,246,0.45)] pt-[env(safe-area-inset-top)]">
-        <div className="max-w-6xl mx-auto px-2.5 sm:px-6 h-14 sm:h-[68px] flex items-center justify-between gap-2 sm:gap-5 overflow-hidden">
+        <div className="max-w-6xl mx-auto px-2.5 sm:px-6 h-16 sm:h-[74px] flex items-center justify-between gap-2 sm:gap-5 overflow-hidden">
           {/* Zone 1: Custom Logo + Brand Wordmark */}
           <button
             type="button"
             onClick={() => handleLink('/')}
-            className="flex items-center gap-1.5 sm:gap-3.5 min-w-0 flex-1 md:flex-initial overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] rounded-xl py-1"
+            className="flex items-center gap-2 sm:gap-3.5 min-w-0 flex-1 md:flex-initial overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] rounded-xl py-1"
           >
-            <BrandLogo sizeClass="w-7 h-7 min-[360px]:w-8 min-[360px]:h-8 sm:w-12 sm:h-12 shrink-0" />
+            <BrandLogo sizeClass="w-10 h-10 min-[360px]:w-11 min-[360px]:h-11 sm:w-14 sm:h-14 shrink-0" />
             <div className="text-right leading-tight min-w-0 overflow-hidden">
               <div className="font-display text-[12px] min-[360px]:text-[13px] min-[420px]:text-base sm:text-xl font-extrabold tracking-tight text-white truncate">
                 FOR <span className="text-[#C4B5FD]">YOU</span>{' '}

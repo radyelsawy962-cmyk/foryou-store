@@ -53,7 +53,7 @@ export function AppSplashScreen() {
       <div className="relative flex flex-col items-center text-center px-6 modal-pop">
         <div className="relative">
           <div className="absolute -inset-3 rounded-3xl bg-gradient-to-tr from-[#FACC15]/30 via-[#8B5CF6]/30 to-[#22D3EE]/30 blur-xl animate-pulse" />
-          <BrandLogo sizeClass="w-28 h-28 sm:w-32 sm:h-32" />
+          <BrandLogo sizeClass="w-36 h-36 sm:w-44 sm:h-44" />
         </div>
 
         <div className="mt-6 flex items-center gap-2 text-[#FACC15] text-xs font-bold tracking-widest uppercase">
