@@ -242,7 +242,7 @@ function buildDefaultPackages(spec: SeedAppSpec) {
 
 let seedPromise: Promise<void> | null = null;
 
-async function ensureSchemaTables(): Promise<void> {
+async function ensureSchemaTables(): Promise<boolean> {
   const check = await pool.query<{
     has_settings: string | null;
     has_suppliers: string | null;
@@ -253,6 +253,12 @@ async function ensureSchemaTables(): Promise<void> {
     has_audit_logs: string | null;
     has_vip_spotlights: string | null;
     has_beta_notice_col: string | null;
+    settings_count: number;
+    frames_count: number;
+    banners_count: number;
+    deposit_count: number;
+    apps_count: number;
+    frames_init: boolean | null;
   }>(
     `SELECT to_regclass('public.store_settings') AS has_settings,
             to_regclass('public.supplier_providers') AS has_suppliers,
@@ -262,10 +268,33 @@ async function ensureSchemaTables(): Promise<void> {
             (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'orders' AND column_name = 'profit_cents_snapshot' LIMIT 1) AS has_order_profit_col,
             to_regclass('public.admin_audit_logs') AS has_audit_logs,
             to_regclass('public.vip_spotlights') AS has_vip_spotlights,
-            (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'store_settings' AND column_name = 'beta_notice_enabled' LIMIT 1) AS has_beta_notice_col`
+            (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'store_settings' AND column_name = 'beta_notice_enabled' LIMIT 1) AS has_beta_notice_col,
+            CASE WHEN to_regclass('public.store_settings') IS NOT NULL THEN (SELECT count(*)::int FROM "store_settings") ELSE 0 END AS settings_count,
+            CASE WHEN to_regclass('public.app_frames') IS NOT NULL THEN (SELECT count(*)::int FROM "app_frames") ELSE 0 END AS frames_count,
+            CASE WHEN to_regclass('public.banners') IS NOT NULL THEN (SELECT count(*)::int FROM "banners") ELSE 0 END AS banners_count,
+            CASE WHEN to_regclass('public.deposit_methods') IS NOT NULL THEN (SELECT count(*)::int FROM "deposit_methods") ELSE 0 END AS deposit_count,
+            CASE WHEN to_regclass('public.apps') IS NOT NULL THEN (SELECT count(*)::int FROM "apps") ELSE 0 END AS apps_count,
+            CASE WHEN to_regclass('public.store_settings') IS NOT NULL THEN (SELECT "frames_initialized" FROM "store_settings" WHERE "key" = 'main' LIMIT 1) ELSE false END AS frames_init`
   );
   const row = check.rows[0];
   if (row?.has_settings && row?.has_suppliers) {
+    if (
+      row.has_password_col &&
+      row.has_music_data_col &&
+      row.has_beta_notice_col &&
+      row.has_app_cost_col &&
+      row.has_order_profit_col &&
+      row.has_audit_logs &&
+      row.has_vip_spotlights &&
+      row.settings_count > 0 &&
+      row.frames_count > 0 &&
+      row.banners_count > 0 &&
+      row.deposit_count > 0 &&
+      row.apps_count > 0 &&
+      row.frames_init === true
+    ) {
+      return true;
+    }
     if (!row.has_password_col) {
       await pool.query(`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "password_hash" text;`);
     }
@@ -356,7 +385,7 @@ async function ensureSchemaTables(): Promise<void> {
         // Ignore if role cannot toggle RLS
       }
     }
-    return;
+    return false;
   }
 
   await pool.query(`
@@ -689,6 +718,7 @@ async function ensureSchemaTables(): Promise<void> {
       "updated_at" timestamp DEFAULT now() NOT NULL
     );
   `);
+  return false;
 }
 
 export async function ensureSeeded(): Promise<void> {
@@ -696,7 +726,10 @@ export async function ensureSeeded(): Promise<void> {
 
   seedPromise = (async () => {
     try {
-      await ensureSchemaTables();
+      const alreadyFullySeeded = await ensureSchemaTables();
+      if (alreadyFullySeeded) {
+        return;
+      }
 
       const [{ value: settingsCount }] = await db
         .select({ value: count() })

@@ -10,7 +10,6 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { BrandLogo } from './BrandLogo';
 
 interface BetaTrialWelcomeAndFeedbackProps {
   betaMessage: string;
@@ -168,9 +167,10 @@ export function BetaTrialWelcomeAndFeedback({
             </button>
 
             <div className="flex flex-col items-center gap-2.5">
-              <BrandLogo sizeClass="w-20 h-20 sm:w-24 sm:h-24" />
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#FACC15]/25 to-[#8B5CF6]/30 border border-[#FACC15]/50 flex items-center justify-center shadow-[0_0_24px_rgba(250,204,21,0.28)]">
+                <FlaskConical className="w-7 h-7 text-[#FACC15]" />
+              </div>
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#FACC15]/15 border border-[#FACC15]/45 text-[#FACC15] text-xs font-extrabold">
-                <FlaskConical className="w-3.5 h-3.5" />
                 <span>فترة تجريبية للمعاينة (Beta)</span>
               </span>
             </div>

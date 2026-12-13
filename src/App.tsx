@@ -111,6 +111,50 @@ function AuthErrorBanner({
   );
 }
 
+const STOREFRONT_CACHE_KEY = 'fy_storefront_cache_v1';
+
+interface CachedStorefrontPayload {
+  apps: StoreApp[];
+  banners: StoreBanner[];
+  depositMethods: DepositMethodItem[];
+  customSections: CustomSection[];
+  vipSpotlights: VipSpotlightItem[];
+  activeAppFrame: AppFrame | null;
+  settings: StoreSettings | null;
+}
+
+function readCachedStorefront(): CachedStorefrontPayload | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(STOREFRONT_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedStorefrontPayload> | null;
+    if (!parsed || !parsed.settings || !Array.isArray(parsed.apps)) {
+      return null;
+    }
+    return {
+      apps: parsed.apps,
+      banners: Array.isArray(parsed.banners) ? parsed.banners : [],
+      depositMethods: Array.isArray(parsed.depositMethods) ? parsed.depositMethods : [],
+      customSections: Array.isArray(parsed.customSections) ? parsed.customSections : [],
+      vipSpotlights: Array.isArray(parsed.vipSpotlights) ? parsed.vipSpotlights : [],
+      activeAppFrame: parsed.activeAppFrame ?? null,
+      settings: parsed.settings,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedStorefront(payload: CachedStorefrontPayload) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STOREFRONT_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 function StorefrontShell() {
   const {
     firebaseUser,
@@ -132,14 +176,25 @@ function StorefrontShell() {
     return parseAdminTabParam(params.get('tab'));
   });
 
-  const [apps, setApps] = useState<StoreApp[]>([]);
-  const [banners, setBanners] = useState<StoreBanner[]>([]);
-  const [depositMethods, setDepositMethods] = useState<DepositMethodItem[]>([]);
-  const [customSections, setCustomSections] = useState<CustomSection[]>([]);
-  const [vipSpotlights, setVipSpotlights] = useState<VipSpotlightItem[]>([]);
-  const [activeAppFrame, setActiveAppFrame] = useState<AppFrame | null>(null);
-  const [settings, setSettings] = useState<StoreSettings | null>(null);
-  const [appsLoading, setAppsLoading] = useState(true);
+  const [initialCache] = useState<CachedStorefrontPayload | null>(() => readCachedStorefront());
+  const [apps, setApps] = useState<StoreApp[]>(() => initialCache?.apps ?? []);
+  const [banners, setBanners] = useState<StoreBanner[]>(() => initialCache?.banners ?? []);
+  const [depositMethods, setDepositMethods] = useState<DepositMethodItem[]>(
+    () => initialCache?.depositMethods ?? []
+  );
+  const [customSections, setCustomSections] = useState<CustomSection[]>(
+    () => initialCache?.customSections ?? []
+  );
+  const [vipSpotlights, setVipSpotlights] = useState<VipSpotlightItem[]>(
+    () => initialCache?.vipSpotlights ?? []
+  );
+  const [activeAppFrame, setActiveAppFrame] = useState<AppFrame | null>(
+    () => initialCache?.activeAppFrame ?? null
+  );
+  const [settings, setSettings] = useState<StoreSettings | null>(
+    () => initialCache?.settings ?? null
+  );
+  const [appsLoading, setAppsLoading] = useState<boolean>(() => !initialCache);
   const [appsError, setAppsError] = useState<string | null>(null);
   const [inviteBusyId, setInviteBusyId] = useState<number | null>(null);
   const [previewLockAsVisitor, setPreviewLockAsVisitor] = useState(false);
@@ -161,14 +216,33 @@ function StorefrontShell() {
         }
         return;
       }
-      setApps(data.apps ?? []);
-      setBanners(data.banners ?? []);
-      setDepositMethods(data.depositMethods ?? []);
-      setCustomSections(data.customSections ?? []);
-      setVipSpotlights(data.vipSpotlights ?? []);
-      setActiveAppFrame(data.activeAppFrame ?? null);
-      setSettings(data.settings ?? null);
-      if (!data.settings?.maintenanceMode) {
+      const nextApps = data.apps ?? [];
+      const nextBanners = data.banners ?? [];
+      const nextDepositMethods = data.depositMethods ?? [];
+      const nextCustomSections = data.customSections ?? [];
+      const nextVipSpotlights = data.vipSpotlights ?? [];
+      const nextActiveAppFrame = data.activeAppFrame ?? null;
+      const nextSettings = data.settings ?? null;
+
+      setApps(nextApps);
+      setBanners(nextBanners);
+      setDepositMethods(nextDepositMethods);
+      setCustomSections(nextCustomSections);
+      setVipSpotlights(nextVipSpotlights);
+      setActiveAppFrame(nextActiveAppFrame);
+      setSettings(nextSettings);
+      if (nextSettings) {
+        writeCachedStorefront({
+          apps: nextApps,
+          banners: nextBanners,
+          depositMethods: nextDepositMethods,
+          customSections: nextCustomSections,
+          vipSpotlights: nextVipSpotlights,
+          activeAppFrame: nextActiveAppFrame,
+          settings: nextSettings,
+        });
+      }
+      if (!nextSettings?.maintenanceMode) {
         setPreviewLockAsVisitor(false);
       }
     } catch {
@@ -183,7 +257,7 @@ function StorefrontShell() {
   }, []);
 
   useEffect(() => {
-    void loadStorefront(false);
+    void loadStorefront(Boolean(initialCache));
     const interval = setInterval(() => {
       void loadStorefront(true);
     }, 60_000);
@@ -477,10 +551,26 @@ function StorefrontShell() {
         <FallingGemsBackground enabled={settings ? settings.fallingGemsEnabled : true} />
         <div className="relative z-10 flex-1 flex flex-col min-h-[100dvh] w-full min-w-0">
           {appsLoading && !settings && pathname !== '/admin' ? (
-            <main className="flex-1 flex flex-col items-center justify-center px-4 py-12 gap-4">
-              <BrandLogo sizeClass="w-16 h-16 animate-pulse" />
-              <p className="text-xs sm:text-sm text-slate-400">جاري تحميل المتجر...</p>
-            </main>
+            <>
+              <Header
+                currentPath={pathname}
+                onNavigate={(p) => navigate(p)}
+                onQuickSearchClick={handleQuickSearch}
+              />
+              <main className="max-w-4xl mx-auto w-full px-3.5 sm:px-6 pt-4 pb-24 flex-1 flex flex-col gap-4">
+                <div className="h-[118px] sm:h-[164px] rounded-2xl sm:rounded-3xl bg-white/[0.04] border border-purple-400/15 animate-pulse" />
+                <div className="h-[126px] sm:h-[176px] rounded-2xl sm:rounded-3xl bg-white/[0.04] border border-purple-400/15 animate-pulse" />
+                <div className="max-w-2xl mx-auto w-full grid grid-cols-2 gap-3 sm:gap-5">
+                  <div className="aspect-square rounded-2xl sm:rounded-3xl bg-white/[0.04] border border-purple-400/15 animate-pulse" />
+                  <div className="aspect-square rounded-2xl sm:rounded-3xl bg-white/[0.04] border border-[#FACC15]/15 animate-pulse" />
+                </div>
+              </main>
+              <BottomDock
+                currentPath={pathname}
+                onNavigate={(p) => navigate(p)}
+                onQuickTopUp={() => navigate('/apps')}
+              />
+            </>
           ) : isMaintenanceLockedForVisitor ? (
             <main className="flex-1 flex flex-col items-center justify-center px-4 py-12">
               <div className="shimmer-surface max-w-lg w-full rounded-3xl bg-gradient-to-b from-[#17122B]/95 to-[#0B0A14]/95 border border-[#FACC15]/40 p-7 sm:p-10 text-center space-y-6 shadow-[0_24px_60px_-15px_rgba(139,92,246,0.55)]">
