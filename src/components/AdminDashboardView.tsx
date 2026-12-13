@@ -1,14 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   Ban,
+  BellRing,
   Check,
   Coins,
   Copy,
+  Crown,
   Download,
   Edit3,
   Eye,
+  History,
   ImagePlus,
   KeyRound,
   ListOrdered,
@@ -35,6 +38,7 @@ import {
   UserPlus,
   Users,
   Volume2,
+  VolumeX,
   Wallet,
   Wrench,
   X,
@@ -42,6 +46,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
+  AdminAuditLogRecord,
   AdminCustomerSummary,
   AdminProfitReport,
   AdminStats,
@@ -62,6 +67,8 @@ import {
   SupplierProviderRecord,
   SupportTicketRecord,
   VerifiedAppAccountRecord,
+  VipCandidateCustomer,
+  VipSpotlightItem,
   WalletDepositRecord,
 } from '../types/store';
 import {
@@ -74,15 +81,18 @@ import {
   formatNumber,
   formatPriceUsd,
 } from '../utils/format';
+import { playAdminAlertChime, unlockAdminAudio } from '../utils/adminAlertSound';
 import { ambientMusic, readAudioFileAsDataUrl } from '../utils/backgroundMusic';
 import {
   type ImageUploadPreset,
   readAndOptimizeImageFile,
 } from '../utils/imageUpload';
 import { AppArtwork } from './AppArtwork';
+import { AdminAuditLogPanel } from './AdminAuditLogPanel';
 import { AdminFramesSectionsPanel } from './AdminFramesSectionsPanel';
 import { AdminProfitsPanel } from './AdminProfitsPanel';
 import { AdminSupplierPanel } from './AdminSupplierPanel';
+import { AdminVipSpotlightPanel } from './AdminVipSpotlightPanel';
 
 export type AdminTab =
   | 'orders'
@@ -94,6 +104,8 @@ export type AdminTab =
   | 'music'
   | 'customers'
   | 'support'
+  | 'vip'
+  | 'audit'
   | 'team';
 
 interface AdminDashboardViewProps {
@@ -141,6 +153,27 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
   const [ticketReplyDrafts, setTicketReplyDrafts] = useState<Record<number, string>>({});
   const [replyingTicketId, setReplyingTicketId] = useState<number | null>(null);
   const [adminTeam, setAdminTeam] = useState<AdminTeamSummary | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLogRecord[]>([]);
+  const [vipSpotlights, setVipSpotlights] = useState<VipSpotlightItem[]>([]);
+  const [vipCandidates, setVipCandidates] = useState<VipCandidateCustomer[]>([]);
+  const [soundAlertsEnabled, setSoundAlertsEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('fy_admin_sound_alert');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const soundAlertsEnabledRef = useRef<boolean>(soundAlertsEnabled);
+  useEffect(() => {
+    soundAlertsEnabledRef.current = soundAlertsEnabled;
+  }, [soundAlertsEnabled]);
+  const [liveAlertBanner, setLiveAlertBanner] = useState<{
+    type: 'order' | 'deposit';
+    text: string;
+  } | null>(null);
+  const prevMaxOrderIdRef = useRef<number | null>(null);
+  const prevMaxDepositIdRef = useRef<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
@@ -152,7 +185,11 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
   }, [initialTab]);
 
   useEffect(() => {
-    if (profile && !profile.isOwner && activeTab === 'profits') {
+    if (
+      profile &&
+      !profile.isOwner &&
+      (activeTab === 'profits' || activeTab === 'vip' || activeTab === 'audit')
+    ) {
       setActiveTab('orders');
     }
   }, [profile, activeTab]);
@@ -377,9 +414,11 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
     setTimeout(() => setFeedbackMsg(null), 3500);
   };
 
-  const fetchOverview = async () => {
-    setLoading(true);
-    setError(null);
+  const fetchOverview = async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const token = await getToken();
       if (!token) return;
@@ -388,13 +427,61 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || 'تعذر تحميل لوحة الإدارة.');
+        if (!silent) {
+          setError(data.error || 'تعذر تحميل لوحة الإدارة.');
+        }
         return;
       }
+
+      const incomingOrders = (data.orders ?? []) as OrderRecord[];
+      const incomingDeposits = (data.deposits ?? []) as WalletDepositRecord[];
+      const maxOrderId = incomingOrders.reduce(
+        (max, o) => (o.id > max ? o.id : max),
+        0
+      );
+      const maxDepositId = incomingDeposits.reduce(
+        (max, d) => (d.id > max ? d.id : max),
+        0
+      );
+
+      const hasNewPendingOrder =
+        prevMaxOrderIdRef.current !== null &&
+        incomingOrders.some(
+          (o) =>
+            o.id > prevMaxOrderIdRef.current! &&
+            (o.status === 'pending' || o.status === 'processing')
+        );
+      const hasNewPendingDeposit =
+        prevMaxDepositIdRef.current !== null &&
+        incomingDeposits.some(
+          (d) => d.id > prevMaxDepositIdRef.current! && d.status === 'pending'
+        );
+
+      prevMaxOrderIdRef.current = maxOrderId;
+      prevMaxDepositIdRef.current = maxDepositId;
+
+      if (hasNewPendingOrder) {
+        if (soundAlertsEnabledRef.current) {
+          void playAdminAlertChime('order');
+        }
+        setLiveAlertBanner({
+          type: 'order',
+          text: 'وصل طلب شحن جديد بانتظار المراجعة الآن!',
+        });
+      } else if (hasNewPendingDeposit) {
+        if (soundAlertsEnabledRef.current) {
+          void playAdminAlertChime('deposit');
+        }
+        setLiveAlertBanner({
+          type: 'deposit',
+          text: 'وصل طلب إيداع رصيد جديد للمراجعة الآن!',
+        });
+      }
+
       setStats(data.stats);
       setProfitReport(data.profitReport ?? null);
-      setOrders(data.orders ?? []);
-      setDeposits(data.deposits ?? []);
+      setOrders(incomingOrders);
+      setDeposits(incomingDeposits);
       setDepositMethods(data.depositMethods ?? []);
       setApps(data.apps ?? []);
       setBanners(data.banners ?? []);
@@ -409,6 +496,9 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
         setVaAppId(String(data.apps[0].id));
       }
       setAdminTeam(data.adminTeam ?? null);
+      setAuditLogs(data.auditLogs ?? []);
+      setVipSpotlights(data.vipSpotlights ?? []);
+      setVipCandidates(data.vipCandidates ?? []);
 
       const ticketDrafts: Record<number, string> = {};
       for (const t of (data.supportTickets ?? []) as SupportTicketRecord[]) {
@@ -483,16 +573,49 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
         setPendingMusicFileData(null);
       }
     } catch {
-      setError('حدث خطأ أثناء الاتصال بالخادم.');
+      if (!silent) {
+        setError('حدث خطأ أثناء الاتصال بالخادم.');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     if (firebaseUser && profile?.role === 'admin') {
-      void fetchOverview();
+      void fetchOverview(false);
     }
+  }, [firebaseUser, profile?.role]);
+
+  useEffect(() => {
+    if (!firebaseUser || profile?.role !== 'admin') return;
+    const handleUnlock = () => {
+      void unlockAdminAudio();
+    };
+    window.addEventListener('pointerdown', handleUnlock, { passive: true });
+    window.addEventListener('keydown', handleUnlock, { passive: true });
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchOverview(true);
+      }
+    }, 20_000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchOverview(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+    };
   }, [firebaseUser, profile?.role]);
 
   const filteredOrders = useMemo(() => {
@@ -2161,18 +2284,88 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            void fetchOverview();
-          }}
-          disabled={loading}
-          className="inline-flex items-center gap-2 px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-[#12121F] border border-purple-400/20 text-xs sm:text-sm text-slate-200 hover:border-[#FACC15]/50 transition-colors self-start shrink-0 cursor-pointer"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-          <span>تحديث البيانات</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !soundAlertsEnabled;
+              setSoundAlertsEnabled(next);
+              try {
+                localStorage.setItem('fy_admin_sound_alert', String(next));
+              } catch {
+                // ignore storage failure
+              }
+              if (next) {
+                void unlockAdminAudio().then(() => playAdminAlertChime('order'));
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 sm:py-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+              soundAlertsEnabled
+                ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
+                : 'bg-[#12121F] border-white/15 text-slate-400 hover:text-white'
+            }`}
+          >
+            {soundAlertsEnabled ? (
+              <Volume2 className="w-4 h-4 text-emerald-300" />
+            ) : (
+              <VolumeX className="w-4 h-4 text-slate-400" />
+            )}
+            <span>{soundAlertsEnabled ? 'التنبيه الصوتي: مفعّل' : 'التنبيه الصوتي: صامت'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              void unlockAdminAudio().then(() => playAdminAlertChime('order'));
+            }}
+            title="اختبار جرس التنبيه الفوري"
+            className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-2.5 rounded-xl bg-[#12121F] border border-[#FACC15]/30 text-xs font-semibold text-[#FACC15] hover:bg-[#FACC15]/10 transition-colors cursor-pointer"
+          >
+            <BellRing className="w-3.5 h-3.5" />
+            <span>اختبار الجرس</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              void fetchOverview();
+            }}
+            disabled={loading}
+            className="inline-flex items-center gap-2 px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-[#12121F] border border-purple-400/20 text-xs sm:text-sm text-slate-200 hover:border-[#FACC15]/50 transition-colors cursor-pointer"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            <span>تحديث البيانات</span>
+          </button>
+        </div>
       </div>
+
+      {liveAlertBanner && (
+        <div className="shimmer-surface rounded-xl bg-gradient-to-l from-amber-500/20 via-[#1C1430]/95 to-emerald-500/15 border border-[#FACC15]/55 px-4 py-3 text-sm text-white flex flex-wrap items-center justify-between gap-2 shadow-lg">
+          <div className="flex items-center gap-2 font-bold">
+            <BellRing className="w-4 h-4 text-[#FACC15] animate-bounce shrink-0" />
+            <span>{liveAlertBanner.text}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab(liveAlertBanner.type === 'deposit' ? 'deposits' : 'orders');
+                setLiveAlertBanner(null);
+              }}
+              className="px-3 py-1 rounded-lg bg-[#FACC15] text-[#07070D] text-xs font-extrabold cursor-pointer"
+            >
+              عرض الآن
+            </button>
+            <button
+              type="button"
+              onClick={() => setLiveAlertBanner(null)}
+              className="p-1 rounded-lg hover:bg-white/10 text-slate-300 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {feedbackMsg && (
         <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/30 px-4 py-3 text-sm text-emerald-300 flex items-center gap-2">
@@ -2196,17 +2389,45 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
 
       {/* KPI Row (4 Cards) */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 w-full min-w-0">
-        <div className="shimmer-surface rounded-2xl bg-[#12121F]/90 border border-purple-400/20 p-3.5 sm:p-5 space-y-1 min-w-0">
+        <div className="shimmer-surface rounded-2xl bg-[#12121F]/90 border border-purple-400/20 p-3.5 sm:p-5 space-y-1.5 min-w-0">
           <p className="text-[11px] sm:text-xs text-slate-400 truncate">إجمالي المبيعات (المكتملة)</p>
-          <p className="font-mono-tabular text-lg sm:text-3xl font-bold text-[#FACC15] truncate">
+          <p dir="ltr" className="font-mono-tabular text-lg sm:text-3xl font-bold text-[#FACC15] truncate text-right">
             {stats ? formatPriceUsd(stats.totalSalesCents) : '$0.00'}
           </p>
+          <div className="pt-1 border-t border-white/8 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] sm:text-[11px] text-slate-300 font-mono-tabular">
+            <span>
+              اليوم:{' '}
+              <strong dir="ltr" className="text-emerald-300">
+                {stats ? formatPriceUsd(stats.todaySalesCents ?? 0) : '$0.00'}
+              </strong>
+            </span>
+            <span>
+              الشهر:{' '}
+              <strong dir="ltr" className="text-[#FACC15]">
+                {stats ? formatPriceUsd(stats.monthSalesCents ?? 0) : '$0.00'}
+              </strong>
+            </span>
+          </div>
         </div>
-        <div className="shimmer-surface rounded-2xl bg-[#12121F]/90 border border-purple-400/20 p-3.5 sm:p-5 space-y-1 min-w-0">
+        <div className="shimmer-surface rounded-2xl bg-[#12121F]/90 border border-purple-400/20 p-3.5 sm:p-5 space-y-1.5 min-w-0">
           <p className="text-[11px] sm:text-xs text-slate-400 truncate">عدد الطلبات اليومية</p>
           <p className="font-mono-tabular text-lg sm:text-3xl font-bold text-white truncate">
             {stats ? formatNumber(stats.todayOrdersCount) : '0'}
           </p>
+          <div className="pt-1 border-t border-white/8 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] sm:text-[11px] text-slate-400 font-mono-tabular">
+            <span>
+              الشهر:{' '}
+              <strong className="text-slate-200">
+                {stats ? formatNumber(stats.monthOrdersCount ?? 0) : '0'}
+              </strong>
+            </span>
+            <span>
+              الكل:{' '}
+              <strong className="text-slate-200">
+                {stats ? formatNumber(stats.totalOrdersCount) : '0'}
+              </strong>
+            </span>
+          </div>
         </div>
         <div className="shimmer-surface rounded-2xl bg-[#12121F]/90 border border-purple-400/20 p-3.5 sm:p-5 space-y-1 min-w-0">
           <p className="text-[11px] sm:text-xs text-slate-400 truncate">الطلبات المعلقة / قيد الشحن</p>
@@ -2229,7 +2450,7 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
             <div className="flex items-center gap-2">
               <TrendingUp className="w-4 h-4 text-emerald-300 shrink-0" />
               <h2 className="font-display text-sm sm:text-base font-bold text-white">
-                ملخص أرباح المالك (صافي الربح بعد التكلفة)
+                ملخص مبيعات وأرباح المالك (صافي الربح بعد التكلفة)
               </h2>
               <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 font-semibold">
                 سري للمالك فقط
@@ -2246,40 +2467,44 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-            <div className="rounded-xl bg-[#07070D]/75 border border-white/10 p-3 space-y-0.5">
+            <div className="rounded-xl bg-[#07070D]/75 border border-white/10 p-3 space-y-1">
               <p className="text-[11px] text-slate-400">أرباح اليوم</p>
-              <p dir="ltr" className="font-mono-tabular text-base sm:text-xl font-extrabold text-emerald-300">
+              <p dir="ltr" className="font-mono-tabular text-base sm:text-xl font-extrabold text-emerald-300 text-right">
                 {formatPriceUsd(profitReport.today.profitCents)}
               </p>
-              <p className="text-[10px] text-slate-400 font-mono-tabular">
-                {formatNumber(profitReport.today.ordersCount)} طلب مكتمل
+              <p className="text-[10px] text-slate-400 font-mono-tabular flex flex-wrap items-center justify-between gap-1">
+                <span>مبيعات: {formatPriceUsd(profitReport.today.revenueCents)}</span>
+                <span>{formatNumber(profitReport.today.ordersCount)} طلب</span>
               </p>
             </div>
-            <div className="rounded-xl bg-[#07070D]/75 border border-white/10 p-3 space-y-0.5">
+            <div className="rounded-xl bg-[#07070D]/75 border border-white/10 p-3 space-y-1">
               <p className="text-[11px] text-slate-400">أرباح هذا الشهر</p>
-              <p dir="ltr" className="font-mono-tabular text-base sm:text-xl font-extrabold text-[#FACC15]">
+              <p dir="ltr" className="font-mono-tabular text-base sm:text-xl font-extrabold text-[#FACC15] text-right">
                 {formatPriceUsd(profitReport.month.profitCents)}
               </p>
-              <p className="text-[10px] text-slate-400 font-mono-tabular">
-                {formatNumber(profitReport.month.ordersCount)} طلب مكتمل
+              <p className="text-[10px] text-slate-400 font-mono-tabular flex flex-wrap items-center justify-between gap-1">
+                <span>مبيعات: {formatPriceUsd(profitReport.month.revenueCents)}</span>
+                <span>{formatNumber(profitReport.month.ordersCount)} طلب</span>
               </p>
             </div>
-            <div className="rounded-xl bg-[#07070D]/75 border border-white/10 p-3 space-y-0.5">
+            <div className="rounded-xl bg-[#07070D]/75 border border-white/10 p-3 space-y-1">
               <p className="text-[11px] text-slate-400">إجمالي أرباح المنصة</p>
-              <p dir="ltr" className="font-mono-tabular text-base sm:text-xl font-extrabold text-purple-200">
+              <p dir="ltr" className="font-mono-tabular text-base sm:text-xl font-extrabold text-purple-200 text-right">
                 {formatPriceUsd(profitReport.allTime.profitCents)}
               </p>
-              <p className="text-[10px] text-slate-400 font-mono-tabular">
-                {formatNumber(profitReport.allTime.ordersCount)} طلب مكتمل
+              <p className="text-[10px] text-slate-400 font-mono-tabular flex flex-wrap items-center justify-between gap-1">
+                <span>مبيعات: {formatPriceUsd(profitReport.allTime.revenueCents)}</span>
+                <span>{formatNumber(profitReport.allTime.ordersCount)} طلب</span>
               </p>
             </div>
-            <div className="rounded-xl bg-[#07070D]/75 border border-white/10 p-3 space-y-0.5">
+            <div className="rounded-xl bg-[#07070D]/75 border border-white/10 p-3 space-y-1">
               <p className="text-[11px] text-slate-400">أرباح قيد التنفيذ</p>
-              <p dir="ltr" className="font-mono-tabular text-base sm:text-xl font-extrabold text-sky-300">
+              <p dir="ltr" className="font-mono-tabular text-base sm:text-xl font-extrabold text-sky-300 text-right">
                 {formatPriceUsd(profitReport.pendingPipeline.profitCents)}
               </p>
-              <p className="text-[10px] text-slate-400 font-mono-tabular">
-                {formatNumber(profitReport.pendingPipeline.ordersCount)} طلب جاري
+              <p className="text-[10px] text-slate-400 font-mono-tabular flex flex-wrap items-center justify-between gap-1">
+                <span>قيمة: {formatPriceUsd(profitReport.pendingPipeline.revenueCents)}</span>
+                <span>{formatNumber(profitReport.pendingPipeline.ordersCount)} طلب</span>
               </p>
             </div>
           </div>
@@ -2407,6 +2632,12 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
                 supportTickets.filter((t) => t.status === 'open').length
               })`,
             ],
+            ...(profile?.isOwner
+              ? ([
+                  ['vip', `VIP والوكالات (${vipSpotlights.length})`],
+                  ['audit', `سجل الرقابة (${auditLogs.length})`],
+                ] as const)
+              : []),
             [
               'team',
               `فريق الإدارة (${adminTeam ? `${adminTeam.admins.length}/${adminTeam.maxAdmins}` : '0/10'})`,
@@ -2431,6 +2662,10 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
             {tabKey === 'deposits' && <Wallet className="w-3.5 h-3.5 text-[#FACC15] shrink-0" />}
             {tabKey === 'support' && (
               <MessageSquareText className="w-3.5 h-3.5 text-[#FACC15] shrink-0" />
+            )}
+            {tabKey === 'vip' && <Crown className="w-3.5 h-3.5 text-[#FACC15] shrink-0" />}
+            {tabKey === 'audit' && (
+              <History className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
             )}
             <span className="truncate">{label}</span>
           </button>
@@ -6057,6 +6292,24 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
           onCatalogUpdated={onCatalogUpdated}
           onNotify={notify}
         />
+      )}
+
+      {/* TAB: OWNER-ONLY VIP CUSTOMERS & FEATURED AGENCIES */}
+      {activeTab === 'vip' && profile?.isOwner && (
+        <AdminVipSpotlightPanel
+          spotlights={vipSpotlights}
+          candidates={vipCandidates}
+          getToken={getToken}
+          onRefresh={fetchOverview}
+          onCatalogUpdated={onCatalogUpdated}
+          onNotify={notify}
+          onError={setError}
+        />
+      )}
+
+      {/* TAB: OWNER-ONLY ADMIN AUDIT LOG */}
+      {activeTab === 'audit' && profile?.isOwner && (
+        <AdminAuditLogPanel logs={auditLogs} />
       )}
 
       {/* Temporary Password Recovery Modal */}

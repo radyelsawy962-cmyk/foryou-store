@@ -250,13 +250,17 @@ async function ensureSchemaTables(): Promise<void> {
     has_music_data_col: string | null;
     has_app_cost_col: string | null;
     has_order_profit_col: string | null;
+    has_audit_logs: string | null;
+    has_vip_spotlights: string | null;
   }>(
     `SELECT to_regclass('public.store_settings') AS has_settings,
             to_regclass('public.supplier_providers') AS has_suppliers,
             (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'password_hash' LIMIT 1) AS has_password_col,
             (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'store_settings' AND column_name = 'music_file_data' LIMIT 1) AS has_music_data_col,
             (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'apps' AND column_name = 'cost_rate_price_cents' LIMIT 1) AS has_app_cost_col,
-            (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'orders' AND column_name = 'profit_cents_snapshot' LIMIT 1) AS has_order_profit_col`
+            (SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'orders' AND column_name = 'profit_cents_snapshot' LIMIT 1) AS has_order_profit_col,
+            to_regclass('public.admin_audit_logs') AS has_audit_logs,
+            to_regclass('public.vip_spotlights') AS has_vip_spotlights`
   );
   const row = check.rows[0];
   if (row?.has_settings && row?.has_suppliers) {
@@ -290,6 +294,58 @@ async function ensureSchemaTables(): Promise<void> {
           ADD COLUMN IF NOT EXISTS "cost_cents_snapshot" integer,
           ADD COLUMN IF NOT EXISTS "profit_cents_snapshot" integer;
       `);
+    }
+    if (!row.has_audit_logs) {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS "admin_audit_logs" (
+          "id" serial PRIMARY KEY NOT NULL,
+          "actor_user_id" integer REFERENCES "users"("id") ON DELETE SET NULL,
+          "actor_email" text NOT NULL,
+          "actor_display_name" text,
+          "actor_platform_code" text,
+          "actor_is_owner" boolean DEFAULT false NOT NULL,
+          "action_type" text NOT NULL,
+          "target_type" text,
+          "target_id" text,
+          "summary_ar" text NOT NULL,
+          "details_json" text,
+          "created_at" timestamp DEFAULT now() NOT NULL
+        );
+      `);
+      try {
+        await pool.query(`ALTER TABLE "admin_audit_logs" ENABLE ROW LEVEL SECURITY;`);
+      } catch {
+        // Ignore if role cannot toggle RLS
+      }
+    }
+    if (!row.has_vip_spotlights) {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS "vip_spotlights" (
+          "id" serial PRIMARY KEY NOT NULL,
+          "kind" text DEFAULT 'vip_customer' NOT NULL,
+          "title" text NOT NULL,
+          "subtitle" text DEFAULT '' NOT NULL,
+          "badge_text" text DEFAULT 'VIP الإمبراطور' NOT NULL,
+          "avatar_url" text DEFAULT '' NOT NULL,
+          "frame_style" text DEFAULT 'imperial_gold' NOT NULL,
+          "linked_user_id" integer REFERENCES "users"("id") ON DELETE SET NULL,
+          "total_spent_cents" integer DEFAULT 0 NOT NULL,
+          "show_amount" boolean DEFAULT false NOT NULL,
+          "location_text" text DEFAULT '' NOT NULL,
+          "display_days" integer,
+          "starts_at" timestamp DEFAULT now() NOT NULL,
+          "expires_at" timestamp,
+          "is_active" boolean DEFAULT true NOT NULL,
+          "sort_order" integer DEFAULT 1 NOT NULL,
+          "created_at" timestamp DEFAULT now() NOT NULL,
+          "updated_at" timestamp DEFAULT now() NOT NULL
+        );
+      `);
+      try {
+        await pool.query(`ALTER TABLE "vip_spotlights" ENABLE ROW LEVEL SECURITY;`);
+      } catch {
+        // Ignore if role cannot toggle RLS
+      }
     }
     return;
   }
@@ -583,6 +639,42 @@ async function ensureSchemaTables(): Promise<void> {
       "falling_gems_enabled" boolean DEFAULT true NOT NULL,
       "maintenance_mode" boolean DEFAULT false NOT NULL,
       "maintenance_message" text DEFAULT 'عذراً، جاري تحديث المنصة حالياً لإضافة مزايا وتحسينات جديدة. سنعود للعمل خلال دقائق.' NOT NULL,
+      "updated_at" timestamp DEFAULT now() NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS "admin_audit_logs" (
+      "id" serial PRIMARY KEY NOT NULL,
+      "actor_user_id" integer REFERENCES "users"("id") ON DELETE SET NULL,
+      "actor_email" text NOT NULL,
+      "actor_display_name" text,
+      "actor_platform_code" text,
+      "actor_is_owner" boolean DEFAULT false NOT NULL,
+      "action_type" text NOT NULL,
+      "target_type" text,
+      "target_id" text,
+      "summary_ar" text NOT NULL,
+      "details_json" text,
+      "created_at" timestamp DEFAULT now() NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS "vip_spotlights" (
+      "id" serial PRIMARY KEY NOT NULL,
+      "kind" text DEFAULT 'vip_customer' NOT NULL,
+      "title" text NOT NULL,
+      "subtitle" text DEFAULT '' NOT NULL,
+      "badge_text" text DEFAULT 'VIP الإمبراطور' NOT NULL,
+      "avatar_url" text DEFAULT '' NOT NULL,
+      "frame_style" text DEFAULT 'imperial_gold' NOT NULL,
+      "linked_user_id" integer REFERENCES "users"("id") ON DELETE SET NULL,
+      "total_spent_cents" integer DEFAULT 0 NOT NULL,
+      "show_amount" boolean DEFAULT false NOT NULL,
+      "location_text" text DEFAULT '' NOT NULL,
+      "display_days" integer,
+      "starts_at" timestamp DEFAULT now() NOT NULL,
+      "expires_at" timestamp,
+      "is_active" boolean DEFAULT true NOT NULL,
+      "sort_order" integer DEFAULT 1 NOT NULL,
+      "created_at" timestamp DEFAULT now() NOT NULL,
       "updated_at" timestamp DEFAULT now() NOT NULL
     );
   `);

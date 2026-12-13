@@ -335,6 +335,42 @@ export const storeSettings = pgTable('store_settings', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
+export const adminAuditLogs = pgTable('admin_audit_logs', {
+  id: serial('id').primaryKey(),
+  actorUserId: integer('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+  actorEmail: text('actor_email').notNull(),
+  actorDisplayName: text('actor_display_name'),
+  actorPlatformCode: text('actor_platform_code'),
+  actorIsOwner: boolean('actor_is_owner').notNull().default(false),
+  actionType: text('action_type').notNull(),
+  targetType: text('target_type'),
+  targetId: text('target_id'),
+  summaryAr: text('summary_ar').notNull(),
+  detailsJson: text('details_json'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const vipSpotlights = pgTable('vip_spotlights', {
+  id: serial('id').primaryKey(),
+  kind: text('kind').notNull().default('vip_customer'), // 'vip_customer' | 'featured_agency'
+  title: text('title').notNull(),
+  subtitle: text('subtitle').notNull().default(''),
+  badgeText: text('badge_text').notNull().default('VIP الإمبراطور'),
+  avatarUrl: text('avatar_url').notNull().default(''),
+  frameStyle: text('frame_style').notNull().default('imperial_gold'), // 'imperial_gold' | 'royal_amethyst' | 'emerald_crown' | 'crimson_ruby'
+  linkedUserId: integer('linked_user_id').references(() => users.id, { onDelete: 'set null' }),
+  totalSpentCents: integer('total_spent_cents').notNull().default(0),
+  showAmount: boolean('show_amount').notNull().default(false),
+  locationText: text('location_text').notNull().default(''),
+  displayDays: integer('display_days'),
+  startsAt: timestamp('starts_at').defaultNow().notNull(),
+  expiresAt: timestamp('expires_at'),
+  isActive: boolean('is_active').notNull().default(true),
+  sortOrder: integer('sort_order').notNull().default(1),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 export const usersRelations = relations(users, ({ many }) => ({
   orders: many(orders),
   deposits: many(walletDeposits),

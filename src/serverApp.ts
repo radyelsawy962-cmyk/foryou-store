@@ -35,6 +35,7 @@ import {
   createStoreBanner,
   createSupportTicket,
   createTopUpOrder,
+  createVipSpotlight,
   createWalletDepositRequest,
   deleteAppFrame,
   deleteAppPackage,
@@ -43,6 +44,7 @@ import {
   deleteDepositMethod,
   deleteStoreApp,
   deleteStoreBanner,
+  deleteVipSpotlight,
   getAdminOverview,
   getCustomMusicAudioPayload,
   getCustomerWalletOverview,
@@ -52,6 +54,7 @@ import {
   listOrdersForUser,
   listUserNotifications,
   markUserNotificationsRead,
+  recordAdminAuditLog,
   removeAdminMember,
   reorderStoreApp,
   replySupportTicket,
@@ -71,6 +74,7 @@ import {
   updateOrderStatus,
   updateStoreApp,
   updateStoreBanner,
+  updateVipSpotlight,
   verifyTargetIdForApp,
 } from './db/store.ts';
 import {
@@ -676,6 +680,16 @@ app.patch('/api/admin/orders/:id', requireAdmin, mutationLimiter, async (req: Au
       status,
       typeof adminNote === 'string' ? adminNote : undefined
     );
+    if (req.dbUser) {
+      void recordAdminAuditLog({
+        actor: req.dbUser,
+        actionType: 'order_status',
+        targetType: 'order',
+        targetId: updated.orderNumber,
+        summaryAr: `تغيير حالة الطلب ${updated.orderNumber} (${updated.appNameSnapshot}) إلى "${status}"`,
+        details: { status, priceCents: updated.priceCentsSnapshot },
+      });
+    }
     if (req.dbUser?.isOwner) {
       return res.json({ order: updated });
     }
@@ -705,7 +719,7 @@ app.post('/api/admin/apps/reorder', requireAdmin, async (req, res) => {
   }
 });
 
-app.post('/api/admin/apps', requireAdmin, async (req, res) => {
+app.post('/api/admin/apps', requireAdmin, async (req: AuthRequest, res) => {
   try {
     const {
       name,
@@ -738,6 +752,15 @@ app.post('/api/admin/apps', requireAdmin, async (req, res) => {
       minCoins: Number.isFinite(Number(minCoins)) ? Number(minCoins) : undefined,
       sortOrder: Number.isFinite(Number(sortOrder)) ? Number(sortOrder) : undefined,
     });
+    if (req.dbUser) {
+      void recordAdminAuditLog({
+        actor: req.dbUser,
+        actionType: 'catalog_change',
+        targetType: 'app',
+        targetId: created.id,
+        summaryAr: `إضافة تطبيق جديد: ${created.name} (${created.nameAr})`,
+      });
+    }
     res.status(201).json({ app: created });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'تعذر إضافة التطبيق.';
@@ -745,13 +768,22 @@ app.post('/api/admin/apps', requireAdmin, async (req, res) => {
   }
 });
 
-app.patch('/api/admin/apps/:id', requireAdmin, async (req, res) => {
+app.patch('/api/admin/apps/:id', requireAdmin, async (req: AuthRequest, res) => {
   try {
     const appId = Number(req.params.id);
     if (!Number.isInteger(appId)) {
       return res.status(400).json({ error: 'معرف التطبيق غير صالح.' });
     }
     const updated = await updateStoreApp(appId, req.body ?? {});
+    if (req.dbUser) {
+      void recordAdminAuditLog({
+        actor: req.dbUser,
+        actionType: 'catalog_change',
+        targetType: 'app',
+        targetId: updated.id,
+        summaryAr: `تعديل بيانات أو تسعير التطبيق: ${updated.name}`,
+      });
+    }
     res.json({ app: updated });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'تعذر تحديث التطبيق.';
@@ -759,13 +791,22 @@ app.patch('/api/admin/apps/:id', requireAdmin, async (req, res) => {
   }
 });
 
-app.delete('/api/admin/apps/:id', requireAdmin, async (req, res) => {
+app.delete('/api/admin/apps/:id', requireAdmin, async (req: AuthRequest, res) => {
   try {
     const appId = Number(req.params.id);
     if (!Number.isInteger(appId)) {
       return res.status(400).json({ error: 'معرف التطبيق غير صالح.' });
     }
     const deleted = await deleteStoreApp(appId);
+    if (req.dbUser) {
+      void recordAdminAuditLog({
+        actor: req.dbUser,
+        actionType: 'catalog_change',
+        targetType: 'app',
+        targetId: appId,
+        summaryAr: `حذف التطبيق: ${deleted.name}`,
+      });
+    }
     res.json({ app: deleted });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'تعذر حذف التطبيق.';
@@ -947,7 +988,7 @@ app.delete('/api/admin/verified-accounts/:id', requireAdmin, async (req, res) =>
 });
 
 // App Coin Vault / Stock Management
-app.post('/api/admin/apps/:id/stock', requireAdmin, async (req, res) => {
+app.post('/api/admin/apps/:id/stock', requireAdmin, async (req: AuthRequest, res) => {
   try {
     const appId = Number(req.params.id);
     if (!Number.isInteger(appId)) {
@@ -959,6 +1000,15 @@ app.post('/api/admin/apps/:id/stock', requireAdmin, async (req, res) => {
       mode: mode === 'set' || mode === 'add' || mode === 'deduct' ? mode : undefined,
       amount: amount !== undefined ? Number(amount) : undefined,
     });
+    if (req.dbUser) {
+      void recordAdminAuditLog({
+        actor: req.dbUser,
+        actionType: 'catalog_change',
+        targetType: 'app',
+        targetId: updated.id,
+        summaryAr: `تحديث مخزون الكوينز لتطبيق ${updated.name} (المتوفر: ${updated.coinStock})`,
+      });
+    }
     res.json({ app: updated });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'تعذر تحديث مخزون الكوينز.';
@@ -1131,9 +1181,18 @@ app.delete('/api/admin/banners/:id', requireAdmin, async (req, res) => {
 });
 
 // Storefront UI, Frames, WhatsApp & Deposit Settings
-app.patch('/api/admin/settings', requireAdmin, async (req, res) => {
+app.patch('/api/admin/settings', requireAdmin, async (req: AuthRequest, res) => {
   try {
     const updated = await updateMainStoreSettings(req.body ?? {});
+    if (req.dbUser) {
+      void recordAdminAuditLog({
+        actor: req.dbUser,
+        actionType: 'settings_change',
+        targetType: 'settings',
+        targetId: 'main',
+        summaryAr: 'تحديث إعدادات المتجر والواجهة أو الصيانة',
+      });
+    }
     res.json({ settings: updated });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'تعذر تحديث إعدادات الواجهة.';
@@ -1161,6 +1220,17 @@ app.post('/api/admin/users/ban', requireAdmin, async (req: AuthRequest, res) => 
       duration,
       reason: typeof reason === 'string' ? reason : undefined,
     });
+    void recordAdminAuditLog({
+      actor: req.dbUser,
+      actionType: 'user_ban',
+      targetType: 'user',
+      targetId: updated.platformCode || updated.id,
+      summaryAr:
+        duration === 'unban'
+          ? `فك حظر الحساب ${updated.platformCode || updated.email}`
+          : `حظر الحساب ${updated.platformCode || updated.email} (المدة: ${duration})`,
+      details: reason ? { reason } : null,
+    });
     res.json({ user: updated });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'تعذر تحديث حالة الحظر.';
@@ -1184,6 +1254,14 @@ app.patch('/api/admin/deposits/:id', requireAdmin, mutationLimiter, async (req: 
       actorUserId: req.dbUser.id,
       action,
       adminNote: typeof adminNote === 'string' ? adminNote : null,
+    });
+    void recordAdminAuditLog({
+      actor: req.dbUser,
+      actionType: 'deposit_review',
+      targetType: 'deposit',
+      targetId: deposit.depositNumber,
+      summaryAr: `${action === 'approve' ? 'قبول' : 'رفض'} طلب إيداع ${deposit.depositNumber} بقيمة $${(deposit.amountCents / 100).toFixed(2)}`,
+      details: { action, amountCents: deposit.amountCents },
     });
     res.json({ deposit });
   } catch (error: unknown) {
@@ -1213,6 +1291,14 @@ app.post('/api/admin/users/wallet', requireAdmin, mutationLimiter, async (req: A
       amountCents: Number(amountCents),
       reason: typeof reason === 'string' ? reason : undefined,
     });
+    void recordAdminAuditLog({
+      actor: req.dbUser,
+      actionType: 'wallet_adjust',
+      targetType: 'user',
+      targetId: updated.platformCode || updated.id,
+      summaryAr: `${action === 'credit' ? 'إضافة رصيد +' : 'خصم رصيد -'}$${(Number(amountCents) / 100).toFixed(2)} لحساب ${updated.platformCode || updated.email}`,
+      details: { action, amountCents: Number(amountCents), reason: reason || null },
+    });
     res.json({ user: updated });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'تعذر تعديل رصيد المحفظة.';
@@ -1240,6 +1326,13 @@ app.post(
         actorIsOwner: req.dbUser.isOwner,
         targetUserId,
         newPassword: typeof newPassword === 'string' ? newPassword : undefined,
+      });
+      void recordAdminAuditLog({
+        actor: req.dbUser,
+        actionType: 'password_reset',
+        targetType: 'user',
+        targetId: result.user.platformCode || targetUserId,
+        summaryAr: `إصدار كلمة مرور مؤقتة للعميل ${result.user.platformCode || result.user.email}`,
       });
       res.json({
         ok: true,
@@ -1329,6 +1422,13 @@ app.patch('/api/admin/support/:id', requireAdmin, async (req: AuthRequest, res) 
       actorUserId: req.dbUser.id,
       status,
       adminReply: typeof adminReply === 'string' ? adminReply : null,
+    });
+    void recordAdminAuditLog({
+      actor: req.dbUser,
+      actionType: 'support_reply',
+      targetType: 'ticket',
+      targetId: updated.ticketNumber,
+      summaryAr: `${status === 'closed' ? 'إغلاق' : 'الرد على'} تذكرة الدعم ${updated.ticketNumber}`,
     });
     res.json({ ticket: updated });
   } catch (error: unknown) {
@@ -1506,6 +1606,93 @@ app.post('/api/admin/profits/backfill', requireOwner, mutationLimiter, async (_r
     res.json(result);
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'تعذر احتساب تكلفة الطلبات السابقة.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Owner-only VIP Customers & Featured Agencies Spotlight Management
+app.post('/api/admin/vip-spotlights', requireOwner, mutationLimiter, async (req: AuthRequest, res) => {
+  try {
+    const body = req.body ?? {};
+    const created = await createVipSpotlight({
+      kind: typeof body.kind === 'string' ? body.kind : 'vip_customer',
+      title: typeof body.title === 'string' ? body.title : '',
+      subtitle: typeof body.subtitle === 'string' ? body.subtitle : '',
+      badgeText: typeof body.badgeText === 'string' ? body.badgeText : '',
+      avatarUrl: typeof body.avatarUrl === 'string' ? body.avatarUrl : '',
+      frameStyle: typeof body.frameStyle === 'string' ? body.frameStyle : 'imperial_gold',
+      linkedUserId:
+        body.linkedUserId !== undefined && body.linkedUserId !== null
+          ? Number(body.linkedUserId)
+          : null,
+      totalSpentCents: Number(body.totalSpentCents ?? 0),
+      showAmount: Boolean(body.showAmount),
+      locationText: typeof body.locationText === 'string' ? body.locationText : '',
+      displayDays:
+        body.displayDays === null || body.displayDays === undefined || body.displayDays === ''
+          ? null
+          : Number(body.displayDays),
+      isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
+    });
+    if (req.dbUser) {
+      void recordAdminAuditLog({
+        actor: req.dbUser,
+        actionType: 'vip_change',
+        targetType: 'vip',
+        targetId: created.id,
+        summaryAr: `إضافة ${created.kind === 'featured_agency' ? 'وكالة بارزة' : 'عميل VIP'}: ${created.title}`,
+      });
+    }
+    res.status(201).json({ spotlight: created });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر إضافة العنصر.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.patch('/api/admin/vip-spotlights/:id', requireOwner, mutationLimiter, async (req: AuthRequest, res) => {
+  try {
+    const spotlightId = parsePositiveIntId(req.params.id);
+    if (!spotlightId) {
+      return res.status(400).json({ error: 'معرف السجل غير صالح.' });
+    }
+    const body = req.body ?? {};
+    const updated = await updateVipSpotlight(spotlightId, body);
+    if (req.dbUser) {
+      void recordAdminAuditLog({
+        actor: req.dbUser,
+        actionType: 'vip_change',
+        targetType: 'vip',
+        targetId: updated.id,
+        summaryAr: `تحديث ${updated.kind === 'featured_agency' ? 'الوكالة' : 'العميل المميز'}: ${updated.title}`,
+      });
+    }
+    res.json({ spotlight: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر تحديث العنصر.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.delete('/api/admin/vip-spotlights/:id', requireOwner, mutationLimiter, async (req: AuthRequest, res) => {
+  try {
+    const spotlightId = parsePositiveIntId(req.params.id);
+    if (!spotlightId) {
+      return res.status(400).json({ error: 'معرف السجل غير صالح.' });
+    }
+    const deleted = await deleteVipSpotlight(spotlightId);
+    if (req.dbUser) {
+      void recordAdminAuditLog({
+        actor: req.dbUser,
+        actionType: 'vip_change',
+        targetType: 'vip',
+        targetId: spotlightId,
+        summaryAr: `إزالة ${deleted.kind === 'featured_agency' ? 'الوكالة' : 'العميل المميز'}: ${deleted.title}`,
+      });
+    }
+    res.json({ spotlight: deleted });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'تعذر حذف العنصر.';
     res.status(400).json({ error: msg });
   }
 });

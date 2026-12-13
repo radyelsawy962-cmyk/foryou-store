@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Building2,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Coins,
+  Crown,
   ExternalLink,
   Layers,
+  MapPin,
   MessageCircle,
   Radio,
   ShieldCheck,
@@ -14,10 +17,18 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { CustomSection, StoreBanner, StoreSettings } from '../types/store';
+import {
+  CustomSection,
+  ImperialFrameStyle,
+  StoreBanner,
+  StoreSettings,
+  VipSpotlightItem,
+} from '../types/store';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { formatPriceUsd } from '../utils/format';
 import { BrandIntroCinema } from './BrandIntroCinema';
 import { BrandLogo } from './BrandLogo';
+import { IMPERIAL_FRAME_STYLES, ImperialCircularAvatar } from './ImperialCircularAvatar';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HomeViewProps {
@@ -25,6 +36,7 @@ interface HomeViewProps {
   depositMethodsCount: number;
   banners: StoreBanner[];
   customSections: CustomSection[];
+  vipSpotlights?: VipSpotlightItem[];
   settings: StoreSettings | null;
   onEnterApps: () => void;
   onEnterWallet: () => void;
@@ -60,6 +72,7 @@ export function HomeView({
   depositMethodsCount,
   banners,
   customSections,
+  vipSpotlights = [],
   settings,
   onEnterApps,
   onEnterWallet,
@@ -67,6 +80,10 @@ export function HomeView({
   onOpenSection,
   onNavigate,
 }: HomeViewProps) {
+  const vipCustomers = vipSpotlights.filter((item) => item.kind === 'vip_customer');
+  const featuredAgencies = vipSpotlights.filter(
+    (item) => item.kind === 'featured_agency'
+  );
   const slides = banners.length > 0 ? banners : [FALLBACK_BANNER];
   const [activeSlide, setActiveSlide] = useState(0);
   const [bannerImgFailed, setBannerImgFailed] = useState<Record<number, boolean>>({});
@@ -529,6 +546,170 @@ export function HomeView({
                 </div>
               </button>
             ))}
+          </div>
+        </section>
+      )}
+
+      {/* 4.2 VIP High-Spender Customers Honor Roll (Circular Imperial Frames) */}
+      {vipCustomers.length > 0 && (
+        <section
+          aria-label="كبار عملاء الشرف VIP"
+          className="max-w-2xl mx-auto w-full space-y-3"
+        >
+          <div className="flex items-center justify-between px-1">
+            <h2 className="font-display text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
+              <Crown className="w-4 h-4 sm:w-5 sm:h-5 text-[#FACC15]" />
+              <span>لوحة الشرف — كبار عملاء VIP</span>
+            </h2>
+            <span className="text-[10px] sm:text-xs font-bold px-2.5 py-0.5 rounded-lg bg-[#FACC15]/15 border border-[#FACC15]/35 text-[#FACC15]">
+              أبطال الشحن
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+            {vipCustomers.map((vip) => {
+              const frameKey = (
+                Object.prototype.hasOwnProperty.call(
+                  IMPERIAL_FRAME_STYLES,
+                  vip.frameStyle
+                )
+                  ? vip.frameStyle
+                  : 'imperial_gold'
+              ) as ImperialFrameStyle;
+              const frameMeta = IMPERIAL_FRAME_STYLES[frameKey];
+
+              return (
+                <div
+                  key={vip.id}
+                  className="shimmer-surface relative rounded-2xl sm:rounded-3xl bg-gradient-to-b from-[#1A1333]/95 via-[#110D20]/95 to-[#090812]/95 border border-[#FACC15]/30 pt-6 pb-4 px-3 text-center flex flex-col items-center gap-2.5 shadow-[0_18px_38px_-18px_rgba(250,204,21,0.35)]"
+                >
+                  <ImperialCircularAvatar
+                    imageUrl={vip.avatarUrl}
+                    name={vip.title}
+                    frameStyle={frameKey}
+                    size="md"
+                  />
+
+                  <span
+                    className={`mt-1 px-2.5 py-0.5 rounded-lg border text-[10px] sm:text-[11px] font-extrabold ${frameMeta.badgeClasses}`}
+                  >
+                    {vip.badgeText || 'VIP الإمبراطور'}
+                  </span>
+
+                  <div className="space-y-0.5 w-full min-w-0">
+                    <h3 className="font-display font-extrabold text-xs sm:text-sm text-white truncate">
+                      {vip.title}
+                    </h3>
+                    {vip.subtitle && (
+                      <p className="text-[10px] sm:text-[11px] text-slate-300 line-clamp-2 leading-relaxed">
+                        {vip.subtitle}
+                      </p>
+                    )}
+                    {vip.locationText && (
+                      <p className="text-[10px] text-slate-400 inline-flex items-center justify-center gap-1 pt-0.5">
+                        <MapPin className="w-3 h-3 text-[#FACC15] shrink-0" />
+                        <span className="truncate">{vip.locationText}</span>
+                      </p>
+                    )}
+                  </div>
+
+                  {vip.showAmount && vip.totalSpentCents > 0 && (
+                    <div className="mt-auto pt-1.5 border-t border-white/10 w-full">
+                      <p
+                        dir="ltr"
+                        className="font-mono-tabular text-[11px] sm:text-xs font-extrabold text-emerald-300"
+                      >
+                        {formatPriceUsd(vip.totalSpentCents)}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* 4.3 Featured Authorized Agencies Showcase */}
+      {featuredAgencies.length > 0 && (
+        <section
+          aria-label="الوكالات البارزة والمعتمدة"
+          className="max-w-2xl mx-auto w-full space-y-3"
+        >
+          <div className="flex items-center justify-between px-1">
+            <h2 className="font-display text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
+              <Building2 className="w-4 h-4 sm:w-5 sm:h-5 text-[#C4B5FD]" />
+              <span>الوكالات البارزة والمعتمدة</span>
+            </h2>
+            <span className="text-[10px] sm:text-xs font-bold px-2.5 py-0.5 rounded-lg bg-purple-500/20 border border-purple-400/35 text-purple-200">
+              شركاء النخبة
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+            {featuredAgencies.map((agency) => {
+              const frameKey = (
+                Object.prototype.hasOwnProperty.call(
+                  IMPERIAL_FRAME_STYLES,
+                  agency.frameStyle
+                )
+                  ? agency.frameStyle
+                  : 'royal_amethyst'
+              ) as ImperialFrameStyle;
+              const frameMeta = IMPERIAL_FRAME_STYLES[frameKey];
+
+              return (
+                <div
+                  key={agency.id}
+                  className="shimmer-surface rounded-2xl sm:rounded-3xl bg-gradient-to-l from-[#1C123B]/95 via-[#131026]/95 to-[#0A0914]/95 border border-purple-400/35 p-4 pt-5 flex items-center gap-4 shadow-[0_16px_36px_-18px_rgba(139,92,246,0.45)]"
+                >
+                  <ImperialCircularAvatar
+                    imageUrl={agency.avatarUrl}
+                    name={agency.title}
+                    frameStyle={frameKey}
+                    size="md"
+                  />
+
+                  <div className="min-w-0 flex-1 space-y-1.5 text-right">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${frameMeta.badgeClasses}`}
+                      >
+                        {agency.badgeText || 'وكالة معتمدة'}
+                      </span>
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    </div>
+
+                    <h3 className="font-display font-extrabold text-sm sm:text-base text-white truncate">
+                      {agency.title}
+                    </h3>
+
+                    {agency.subtitle && (
+                      <p className="text-[11px] sm:text-xs text-slate-300 line-clamp-2 leading-relaxed">
+                        {agency.subtitle}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 pt-0.5">
+                      {agency.locationText && (
+                        <span className="inline-flex items-center gap-1 text-purple-200 bg-white/5 px-2 py-0.5 rounded-md border border-white/10">
+                          <MapPin className="w-3 h-3 text-[#FACC15] shrink-0" />
+                          <span className="truncate">{agency.locationText}</span>
+                        </span>
+                      )}
+                      {agency.showAmount && agency.totalSpentCents > 0 && (
+                        <span
+                          dir="ltr"
+                          className="font-mono-tabular font-bold text-[#FACC15]"
+                        >
+                          {formatPriceUsd(agency.totalSpentCents)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </section>
       )}

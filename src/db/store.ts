@@ -7,6 +7,7 @@ import type {
   DailyProfitRow,
   ProfitPeriodSummary,
   ProfitTierRule,
+  VipCandidateCustomer,
 } from '../types/store.ts';
 import {
   buildPublicSellTiers,
@@ -22,6 +23,7 @@ import {
   listSafeSupplierProviders,
 } from './supplier.ts';
 import {
+  adminAuditLogs,
   adminInvitations,
   appFrames,
   apps,
@@ -36,6 +38,7 @@ import {
   supportTickets,
   users,
   verifiedAppAccounts,
+  vipSpotlights,
   walletDeposits,
   walletTransactions,
 } from './schema.ts';
@@ -625,6 +628,7 @@ export async function getPublicStorefront() {
       allFrames,
       activeSections,
       activeSectionItems,
+      activeVipRows,
     ] = await Promise.all([
       listActiveAppsWithPackages(),
       db
@@ -658,6 +662,32 @@ export async function getPublicStorefront() {
         .from(customSectionItems)
         .where(eq(customSectionItems.isActive, true))
         .orderBy(asc(customSectionItems.sortOrder), asc(customSectionItems.id)),
+      db
+        .select({
+          id: vipSpotlights.id,
+          kind: vipSpotlights.kind,
+          title: vipSpotlights.title,
+          subtitle: vipSpotlights.subtitle,
+          badgeText: vipSpotlights.badgeText,
+          avatarUrl: vipSpotlights.avatarUrl,
+          frameStyle: vipSpotlights.frameStyle,
+          totalSpentCents: vipSpotlights.totalSpentCents,
+          showAmount: vipSpotlights.showAmount,
+          locationText: vipSpotlights.locationText,
+          displayDays: vipSpotlights.displayDays,
+          startsAt: vipSpotlights.startsAt,
+          expiresAt: vipSpotlights.expiresAt,
+          isActive: vipSpotlights.isActive,
+          sortOrder: vipSpotlights.sortOrder,
+        })
+        .from(vipSpotlights)
+        .where(
+          and(
+            eq(vipSpotlights.isActive, true),
+            sql`(${vipSpotlights.expiresAt} is null or ${vipSpotlights.expiresAt} > now())`
+          )
+        )
+        .orderBy(asc(vipSpotlights.sortOrder), asc(vipSpotlights.id)),
     ]);
 
     const activeAppFrame =
@@ -682,6 +712,7 @@ export async function getPublicStorefront() {
         ...sec,
         items: itemsBySection.get(sec.id) ?? [],
       })),
+      vipSpotlights: activeVipRows,
       depositMethods: activeDepositMethods.filter(
         (m) => !m.nameAr.includes('بنك') && !m.accountLabelAr.includes('بنك')
       ),
@@ -1713,9 +1744,18 @@ export async function getAdminOverview(currentUserIsOwner = false) {
     const [todayRow] = await db
       .select({
         todayOrdersCount: sql<number>`count(*)::int`,
+        todaySalesCents: sql<number>`coalesce(sum(case when ${orders.status} = 'completed' then ${orders.priceCentsSnapshot} else 0 end), 0)::int`,
       })
       .from(orders)
       .where(gte(orders.createdAt, startOfToday));
+
+    const [monthRow] = await db
+      .select({
+        monthOrdersCount: sql<number>`count(*)::int`,
+        monthSalesCents: sql<number>`coalesce(sum(case when ${orders.status} = 'completed' then ${orders.priceCentsSnapshot} else 0 end), 0)::int`,
+      })
+      .from(orders)
+      .where(gte(orders.createdAt, startOfMonth));
 
     const [
       allOrders,
@@ -1733,6 +1773,8 @@ export async function getAdminOverview(currentUserIsOwner = false) {
       allSections,
       allSectionItems,
       safeSuppliers,
+      auditLogRows,
+      allVipSpotlights,
     ] = await Promise.all([
       db.select().from(orders).orderBy(desc(orders.createdAt)),
       db.select().from(apps).orderBy(asc(apps.sortOrder), asc(apps.id)),
@@ -1854,6 +1896,19 @@ export async function getAdminOverview(currentUserIsOwner = false) {
         .from(customSectionItems)
         .orderBy(asc(customSectionItems.sortOrder), asc(customSectionItems.id)),
       listSafeSupplierProviders(),
+      currentUserIsOwner
+        ? db
+            .select()
+            .from(adminAuditLogs)
+            .orderBy(desc(adminAuditLogs.createdAt))
+            .limit(250)
+        : Promise.resolve([]),
+      currentUserIsOwner
+        ? db
+            .select()
+            .from(vipSpotlights)
+            .orderBy(asc(vipSpotlights.sortOrder), asc(vipSpotlights.id))
+        : Promise.resolve([]),
     ]);
 
     const pkgByApp = new Map<number, typeof allPackages>();
@@ -1940,10 +1995,46 @@ export async function getAdminOverview(currentUserIsOwner = false) {
       };
     });
 
+    let vipCandidates: VipCandidateCustomer[] = [];
+    if (currentUserIsOwner) {
+      const spendByUser = new Map<number, { spentCents: number; count: number }>();
+      for (const ord of allOrders) {
+        if (ord.status !== 'completed' || !ord.userId) continue;
+        const cur = spendByUser.get(ord.userId) ?? { spentCents: 0, count: 0 };
+        cur.spentCents += Math.max(0, ord.priceCentsSnapshot || 0);
+        cur.count += 1;
+        spendByUser.set(ord.userId, cur);
+      }
+      const featuredUserIds = new Set(
+        allVipSpotlights
+          .filter((v) => v.linkedUserId && v.isActive)
+          .map((v) => v.linkedUserId as number)
+      );
+      vipCandidates = enrichedCustomers
+        .map((c) => {
+          const stat = spendByUser.get(c.id);
+          return {
+            userId: c.id,
+            platformCode: c.platformCode,
+            displayName: c.displayName,
+            email: c.email,
+            completedSpentCents: stat?.spentCents ?? 0,
+            completedOrdersCount: stat?.count ?? 0,
+            alreadyFeatured: featuredUserIds.has(c.id),
+          };
+        })
+        .filter((c) => c.completedSpentCents > 0)
+        .sort((a, b) => b.completedSpentCents - a.completedSpentCents)
+        .slice(0, 60);
+    }
+
     return {
       stats: {
         totalSalesCents: salesRow?.totalSalesCents ?? 0,
+        todaySalesCents: todayRow?.todaySalesCents ?? 0,
+        monthSalesCents: monthRow?.monthSalesCents ?? 0,
         todayOrdersCount: todayRow?.todayOrdersCount ?? 0,
+        monthOrdersCount: monthRow?.monthOrdersCount ?? 0,
         pendingOrdersCount: salesRow?.pendingOrdersCount ?? 0,
         pendingDepositsCount,
         openTicketsCount,
@@ -1951,6 +2042,9 @@ export async function getAdminOverview(currentUserIsOwner = false) {
         registeredUsersCount: enrichedCustomers.length,
       },
       profitReport,
+      auditLogs: currentUserIsOwner ? auditLogRows : [],
+      vipSpotlights: currentUserIsOwner ? allVipSpotlights : [],
+      vipCandidates,
       orders: serializedOrders,
       deposits: depositRows,
       depositMethods: allDepositMethods,
@@ -5106,4 +5200,296 @@ export async function backfillUncostedOrdersFromCurrentRates() {
     throw new Error('تعذر احتساب تكلفة الطلبات السابقة.', { cause: error });
   }
 }
+
+export async function recordAdminAuditLog(input: {
+  actor: {
+    id: number;
+    email: string;
+    displayName?: string | null;
+    platformCode?: string | null;
+    isOwner?: boolean;
+  };
+  actionType: string;
+  targetType?: string | null;
+  targetId?: string | number | null;
+  summaryAr: string;
+  details?: Record<string, unknown> | null;
+}) {
+  try {
+    await db.insert(adminAuditLogs).values({
+      actorUserId: input.actor.id,
+      actorEmail: input.actor.email,
+      actorDisplayName: input.actor.displayName ?? null,
+      actorPlatformCode: input.actor.platformCode ?? null,
+      actorIsOwner: Boolean(input.actor.isOwner),
+      actionType: input.actionType.slice(0, 60),
+      targetType: input.targetType ? input.targetType.slice(0, 60) : null,
+      targetId:
+        input.targetId !== undefined && input.targetId !== null
+          ? String(input.targetId).slice(0, 80)
+          : null,
+      summaryAr: input.summaryAr.trim().slice(0, 280),
+      detailsJson: input.details ? JSON.stringify(input.details).slice(0, 2000) : null,
+    });
+  } catch (err) {
+    console.error('Failed to write admin audit log:', err);
+  }
+}
+
+const VALID_VIP_KINDS = ['vip_customer', 'featured_agency'] as const;
+const VALID_IMPERIAL_FRAMES = [
+  'imperial_gold',
+  'royal_amethyst',
+  'emerald_crown',
+  'crimson_ruby',
+] as const;
+
+function parseDisplayDays(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '' || raw === 0 || raw === '0') {
+    return null;
+  }
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n) || n < 1 || n > 3650) {
+    throw new Error('مدة العرض بالأيام يجب أن تكون بين 1 و 3650 يوماً أو دائمة.');
+  }
+  return n;
+}
+
+export async function createVipSpotlight(input: {
+  kind?: string;
+  title: string;
+  subtitle?: string;
+  badgeText?: string;
+  avatarUrl?: string | null;
+  frameStyle?: string;
+  linkedUserId?: number | null;
+  totalSpentCents?: number;
+  showAmount?: boolean;
+  locationText?: string;
+  displayDays?: number | null;
+  isActive?: boolean;
+}) {
+  try {
+    await ensureSeeded();
+
+    const kind = VALID_VIP_KINDS.includes(input.kind as (typeof VALID_VIP_KINDS)[number])
+      ? (input.kind as (typeof VALID_VIP_KINDS)[number])
+      : 'vip_customer';
+
+    const title = String(input.title || '').trim().slice(0, 60);
+    if (title.length < 2) {
+      throw new Error('يرجى إدخال اسم العميل أو اسم الوكالة (حرفين على الأقل).');
+    }
+
+    const subtitle = String(input.subtitle || '').trim().slice(0, 90);
+    const badgeText =
+      String(input.badgeText || '').trim().slice(0, 40) ||
+      (kind === 'featured_agency' ? 'وكالة معتمدة' : 'VIP الإمبراطور');
+    const locationText = String(input.locationText || '').trim().slice(0, 60);
+
+    const frameStyle = VALID_IMPERIAL_FRAMES.includes(
+      input.frameStyle as (typeof VALID_IMPERIAL_FRAMES)[number]
+    )
+      ? (input.frameStyle as (typeof VALID_IMPERIAL_FRAMES)[number])
+      : 'imperial_gold';
+
+    const cleanAvatar = input.avatarUrl?.trim()
+      ? validateOptionalImageUrlOrDataUrl(input.avatarUrl.trim()) ?? ''
+      : '';
+
+    const parsedDays = parseDisplayDays(input.displayDays);
+    const startsAt = new Date();
+    const expiresAt =
+      parsedDays !== null
+        ? new Date(startsAt.getTime() + parsedDays * 24 * 60 * 60 * 1000)
+        : null;
+
+    const totalSpentCents = Math.max(0, Math.round(Number(input.totalSpentCents || 0)));
+    const linkedUserId =
+      Number.isInteger(Number(input.linkedUserId)) && Number(input.linkedUserId) > 0
+        ? Number(input.linkedUserId)
+        : null;
+
+    const [{ maxSort }] = await db
+      .select({ maxSort: sql<number>`coalesce(max(${vipSpotlights.sortOrder}), 0)::int` })
+      .from(vipSpotlights);
+
+    const [created] = await db
+      .insert(vipSpotlights)
+      .values({
+        kind,
+        title,
+        subtitle,
+        badgeText,
+        avatarUrl: cleanAvatar,
+        frameStyle,
+        linkedUserId,
+        totalSpentCents,
+        showAmount: Boolean(input.showAmount),
+        locationText,
+        displayDays: parsedDays,
+        startsAt,
+        expiresAt,
+        isActive: input.isActive !== undefined ? Boolean(input.isActive) : true,
+        sortOrder: (maxSort ?? 0) + 1,
+      })
+      .returning();
+
+    return created;
+  } catch (error) {
+    if (error instanceof Error && error.message && !error.message.includes('Failed')) {
+      throw error;
+    }
+    console.error('Failed to create VIP spotlight:', error);
+    throw new Error('تعذر إضافة العنصر إلى واجهة VIP والوكالات.', { cause: error });
+  }
+}
+
+export async function updateVipSpotlight(
+  id: number,
+  patch: {
+    kind?: string;
+    title?: string;
+    subtitle?: string;
+    badgeText?: string;
+    avatarUrl?: string | null;
+    frameStyle?: string;
+    totalSpentCents?: number;
+    showAmount?: boolean;
+    locationText?: string;
+    displayDays?: number | null;
+    extendDays?: number;
+    resetTimer?: boolean;
+    isActive?: boolean;
+    sortOrder?: number;
+  }
+) {
+  try {
+    await ensureSeeded();
+
+    const [existing] = await db
+      .select()
+      .from(vipSpotlights)
+      .where(eq(vipSpotlights.id, id))
+      .limit(1);
+
+    if (!existing) {
+      throw new Error('السجل غير موجود في قائمة VIP والوكالات.');
+    }
+
+    const updateSet: Record<string, unknown> = {
+      updatedAt: new Date(),
+    };
+
+    if (patch.kind !== undefined) {
+      if (!VALID_VIP_KINDS.includes(patch.kind as (typeof VALID_VIP_KINDS)[number])) {
+        throw new Error('النوع المحدد غير صالح.');
+      }
+      updateSet.kind = patch.kind;
+    }
+    if (patch.title !== undefined) {
+      const t = patch.title.trim().slice(0, 60);
+      if (t.length < 2) {
+        throw new Error('الاسم يجب أن لا يقل عن حرفين.');
+      }
+      updateSet.title = t;
+    }
+    if (patch.subtitle !== undefined) {
+      updateSet.subtitle = patch.subtitle.trim().slice(0, 90);
+    }
+    if (patch.badgeText !== undefined) {
+      updateSet.badgeText = patch.badgeText.trim().slice(0, 40) || 'VIP';
+    }
+    if (patch.locationText !== undefined) {
+      updateSet.locationText = patch.locationText.trim().slice(0, 60);
+    }
+    if (patch.frameStyle !== undefined) {
+      if (
+        !VALID_IMPERIAL_FRAMES.includes(
+          patch.frameStyle as (typeof VALID_IMPERIAL_FRAMES)[number]
+        )
+      ) {
+        throw new Error('نمط الإطار غير صالح.');
+      }
+      updateSet.frameStyle = patch.frameStyle;
+    }
+    if (patch.avatarUrl !== undefined) {
+      updateSet.avatarUrl = patch.avatarUrl?.trim()
+        ? validateOptionalImageUrlOrDataUrl(patch.avatarUrl.trim()) ?? ''
+        : '';
+    }
+    if (patch.totalSpentCents !== undefined) {
+      updateSet.totalSpentCents = Math.max(0, Math.round(Number(patch.totalSpentCents || 0)));
+    }
+    if (patch.showAmount !== undefined) {
+      updateSet.showAmount = Boolean(patch.showAmount);
+    }
+    if (patch.isActive !== undefined) {
+      updateSet.isActive = Boolean(patch.isActive);
+    }
+    if (patch.sortOrder !== undefined && Number.isInteger(Number(patch.sortOrder))) {
+      updateSet.sortOrder = Math.max(1, Number(patch.sortOrder));
+    }
+
+    if (patch.extendDays !== undefined) {
+      const ext = Math.round(Number(patch.extendDays));
+      if (!Number.isFinite(ext) || ext < 1 || ext > 365) {
+        throw new Error('مدة التمديد غير صالحة.');
+      }
+      const baseTime =
+        existing.expiresAt && new Date(existing.expiresAt).getTime() > Date.now()
+          ? new Date(existing.expiresAt).getTime()
+          : Date.now();
+      const newExpires = new Date(baseTime + ext * 24 * 60 * 60 * 1000);
+      updateSet.expiresAt = newExpires;
+      updateSet.displayDays = (existing.displayDays ?? 0) + ext;
+      updateSet.isActive = true;
+    } else if (patch.displayDays !== undefined || patch.resetTimer) {
+      const days =
+        patch.displayDays !== undefined
+          ? parseDisplayDays(patch.displayDays)
+          : existing.displayDays;
+      const now = new Date();
+      updateSet.displayDays = days;
+      updateSet.startsAt = now;
+      updateSet.expiresAt =
+        days !== null ? new Date(now.getTime() + days * 24 * 60 * 60 * 1000) : null;
+    }
+
+    const [updated] = await db
+      .update(vipSpotlights)
+      .set(updateSet)
+      .where(eq(vipSpotlights.id, id))
+      .returning();
+
+    return updated;
+  } catch (error) {
+    if (error instanceof Error && error.message && !error.message.includes('Failed')) {
+      throw error;
+    }
+    console.error('Failed to update VIP spotlight:', error);
+    throw new Error('تعذر تحديث بيانات العنصر.', { cause: error });
+  }
+}
+
+export async function deleteVipSpotlight(id: number) {
+  try {
+    await ensureSeeded();
+    const [deleted] = await db
+      .delete(vipSpotlights)
+      .where(eq(vipSpotlights.id, id))
+      .returning();
+    if (!deleted) {
+      throw new Error('العنصر غير موجود.');
+    }
+    return deleted;
+  } catch (error) {
+    if (error instanceof Error && error.message && !error.message.includes('Failed')) {
+      throw error;
+    }
+    console.error('Failed to delete VIP spotlight:', error);
+    throw new Error('تعذر حذف العنصر.', { cause: error });
+  }
+}
+
 

@@ -408,7 +408,10 @@ export interface AdminProfitReport {
 
 export interface AdminStats {
   totalSalesCents: number;
+  todaySalesCents: number;
+  monthSalesCents: number;
   todayOrdersCount: number;
+  monthOrdersCount: number;
   pendingOrdersCount: number;
   pendingDepositsCount: number;
   openTicketsCount?: number;
@@ -446,4 +449,57 @@ export interface UserProfile {
   bannedUntil: string | null;
   banReason: string | null;
   pendingInvitations?: AdminInvitationRecord[];
+}
+
+export type VipSpotlightKind = 'vip_customer' | 'featured_agency';
+export type ImperialFrameStyle =
+  | 'imperial_gold'
+  | 'royal_amethyst'
+  | 'emerald_crown'
+  | 'crimson_ruby';
+
+export interface VipSpotlightItem {
+  id: number;
+  kind: VipSpotlightKind | string;
+  title: string;
+  subtitle: string;
+  badgeText: string;
+  avatarUrl: string;
+  frameStyle: ImperialFrameStyle | string;
+  linkedUserId?: number | null;
+  totalSpentCents: number;
+  showAmount: boolean;
+  locationText: string;
+  displayDays: number | null;
+  startsAt: string;
+  expiresAt: string | null;
+  isActive: boolean;
+  sortOrder: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface VipCandidateCustomer {
+  userId: number;
+  platformCode: string | null;
+  displayName: string | null;
+  email: string;
+  completedSpentCents: number;
+  completedOrdersCount: number;
+  alreadyFeatured: boolean;
+}
+
+export interface AdminAuditLogRecord {
+  id: number;
+  actorUserId: number | null;
+  actorEmail: string;
+  actorDisplayName: string | null;
+  actorPlatformCode: string | null;
+  actorIsOwner: boolean;
+  actionType: string;
+  targetType: string | null;
+  targetId: string | null;
+  summaryAr: string;
+  detailsJson: string | null;
+  createdAt: string;
 }

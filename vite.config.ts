@@ -18,6 +18,7 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
+          'favicon.png',
           'icon.svg',
           'apple-touch-icon.png',
           'pwa-192x192.png',
@@ -43,11 +44,13 @@ export default defineConfig(() => {
               src: 'pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
+              purpose: 'any',
             },
             {
               src: 'pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
+              purpose: 'any',
             },
             {
               src: 'pwa-maskable-512x512.png',
@@ -65,6 +68,7 @@ export default defineConfig(() => {
             '**/*.{js,css,html,ico,woff,woff2}',
             'pwa-*.png',
             'apple-touch-icon.png',
+            'favicon.png',
             'icon.svg',
           ],
           navigateFallback: '/index.html',

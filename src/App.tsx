@@ -9,6 +9,7 @@ import {
   StoreApp,
   StoreBanner,
   StoreSettings,
+  VipSpotlightItem,
 } from './types/store';
 import { BrandLogo } from './components/BrandLogo';
 import { Header } from './components/Header';
@@ -41,6 +42,8 @@ const VALID_ADMIN_TABS: AdminTab[] = [
   'music',
   'customers',
   'support',
+  'vip',
+  'audit',
   'team',
 ];
 
@@ -132,6 +135,7 @@ function StorefrontShell() {
   const [banners, setBanners] = useState<StoreBanner[]>([]);
   const [depositMethods, setDepositMethods] = useState<DepositMethodItem[]>([]);
   const [customSections, setCustomSections] = useState<CustomSection[]>([]);
+  const [vipSpotlights, setVipSpotlights] = useState<VipSpotlightItem[]>([]);
   const [activeAppFrame, setActiveAppFrame] = useState<AppFrame | null>(null);
   const [settings, setSettings] = useState<StoreSettings | null>(null);
   const [appsLoading, setAppsLoading] = useState(true);
@@ -160,6 +164,7 @@ function StorefrontShell() {
       setBanners(data.banners ?? []);
       setDepositMethods(data.depositMethods ?? []);
       setCustomSections(data.customSections ?? []);
+      setVipSpotlights(data.vipSpotlights ?? []);
       setActiveAppFrame(data.activeAppFrame ?? null);
       setSettings(data.settings ?? null);
       if (!data.settings?.maintenanceMode) {
@@ -414,6 +419,7 @@ function StorefrontShell() {
         depositMethodsCount={depositMethods.length}
         banners={banners}
         customSections={customSections}
+        vipSpotlights={vipSpotlights}
         settings={settings}
         onEnterApps={() => navigate('/apps')}
         onEnterWallet={() => navigate('/wallet')}
