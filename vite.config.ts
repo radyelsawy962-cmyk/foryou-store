@@ -41,19 +41,19 @@ export default defineConfig(() => {
           scope: '/',
           icons: [
             {
-              src: 'pwa-192x192.png',
+              src: 'pwa-192x192.png?v=3',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: 'pwa-512x512.png',
+              src: 'pwa-512x512.png?v=3',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: 'pwa-maskable-512x512.png',
+              src: 'pwa-maskable-512x512.png?v=3',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -64,21 +64,33 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
+          ignoreURLParametersMatching: [/^v$/],
           globPatterns: [
-            '**/*.{js,css,html,ico,woff,woff2}',
+            '**/*.{js,css,ico,woff,woff2}',
             'pwa-*.png',
             'apple-touch-icon.png',
             'favicon.png',
             'icon.svg',
           ],
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [
-            /^\/api\//,
-            /^\/\.netlify\//,
-            /^\/__\//,
-            /^\/version\.json/,
-          ],
+          navigateFallback: null,
           runtimeCaching: [
+            {
+              urlPattern: ({ request }) =>
+                request.mode === 'navigate' &&
+                !/^\/(?:api|__|\.netlify)\//.test(new URL(request.url).pathname),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'app-shell-html-v3',
+                networkTimeoutSeconds: 3,
+                expiration: {
+                  maxEntries: 8,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /\/version\.json(?:\?.*)?$/i,
               handler: 'NetworkOnly',
@@ -129,7 +141,8 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: false,
+          enabled: true,
+          type: 'module',
         },
       }),
       // Copies src/assets and writes version.json into dist/ for auto-update detection.

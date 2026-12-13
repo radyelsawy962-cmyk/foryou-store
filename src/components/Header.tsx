@@ -322,8 +322,8 @@ export function Header({
 
           {/* Zone 3: Install + Music + Search + Notifications + Wallet + Account + Menu */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-            <div className="hidden lg:block">
-              <PWAInstallButton compact />
+            <div className="hidden md:block">
+              <PWAInstallButton compact alwaysShowWhenNotInstalled />
             </div>
 
             {musicState.isEnabled && (
@@ -884,7 +884,7 @@ export function Header({
             </button>
           )}
           <div className="pt-2 px-2">
-            <PWAInstallButton />
+            <PWAInstallButton alwaysShowWhenNotInstalled className="w-full" />
           </div>
         </div>
       )}

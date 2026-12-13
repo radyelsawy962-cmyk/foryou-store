@@ -1,3 +1,4 @@
+import './hooks/usePWAInstall';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
@@ -77,6 +78,8 @@ if (typeof window !== 'undefined') {
       checkingVersion = false;
     }
   };
+
+  void checkLiveVersionAndUpdate();
 
   window.addEventListener('load', () => {
     void checkLiveVersionAndUpdate();

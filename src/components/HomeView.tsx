@@ -91,6 +91,10 @@ export function HomeView({
   const [depositShowcaseFailed, setDepositShowcaseFailed] = useState(false);
   const {
     isInstalled,
+    isBannerDismissed,
+    hasNativePrompt,
+    isInAppBrowser,
+    isIOS,
     justInstalled,
     dismissInstalledConfirmation,
   } = usePWAInstall();
@@ -487,6 +491,66 @@ export function HomeView({
         </button>
       </section>
 
+      {/* 3.5 High-Visibility Mobile App Direct Install CTA (placed right after main cards) */}
+      {!isInstalled && !isBannerDismissed ? (
+        <section
+          aria-label="تثبيت تطبيق المتجر على الجوال"
+          className="max-w-2xl mx-auto w-full rounded-2xl border border-[#FACC15]/35 bg-gradient-to-l from-[#1C123B]/95 via-[#140E2A]/95 to-[#0D0A18]/95 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-[0_14px_34px_-16px_rgba(250,204,21,0.28)]"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#FACC15]/25 to-[#8B5CF6]/25 border border-[#FACC15]/45 flex items-center justify-center shrink-0">
+              <Smartphone className="w-5 h-5 text-[#FACC15]" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display text-sm sm:text-base font-extrabold text-white">
+                تنزيل وتثبيت تطبيق FOR YOU STORE على الجوال
+              </h2>
+              <p className="text-[11px] sm:text-xs text-slate-300 leading-relaxed">
+                {hasNativePrompt
+                  ? 'اضغط «تثبيت تلقائي الآن» لإضافة التطبيق مباشرة على شاشتك الرئيسية في ثانية واحدة.'
+                  : isInAppBrowser
+                    ? 'افتح الرابط في متصفح Chrome أو Safari ليظهر لك زر التثبيت المباشر على الشاشة.'
+                    : isIOS
+                      ? 'أضف المنصة إلى شاشة iPhone الرئيسية عبر متصفح Safari للوصول الفوري بضغطة واحدة.'
+                      : 'أضف المنصة كتطبيق مستقل على شاشة موبايلك للوصول الفوري بضغطة واحدة.'}
+              </p>
+            </div>
+          </div>
+
+          <PWAInstallButton
+            alwaysShowWhenNotInstalled
+            label={hasNativePrompt ? 'تثبيت تلقائي الآن' : undefined}
+            className="shimmer-btn w-full sm:w-auto h-11 px-5 rounded-xl bg-gradient-to-l from-[#FACC15] to-[#EAB308] text-[#07070D] border-transparent hover:brightness-105 [&>svg]:text-[#07070D]"
+          />
+        </section>
+      ) : justInstalled ? (
+        <section
+          role="status"
+          aria-live="polite"
+          className="max-w-2xl mx-auto w-full rounded-2xl border border-emerald-400/45 bg-emerald-500/15 px-4 py-3.5 flex items-center justify-between gap-3 shadow-lg"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CheckCircle2 className="w-5 h-5 text-emerald-300 shrink-0" />
+            <div className="min-w-0">
+              <p className="font-display font-bold text-xs sm:text-sm text-emerald-100">
+                تم تثبيت تطبيق FOR YOU STORE على جوالك بنجاح!
+              </p>
+              <p className="text-[11px] text-emerald-200/85">
+                يمكنك الآن فتح المتجر مباشرة من أيقونته على شاشتك الرئيسية، وتم إخفاء زر التنزيل.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={dismissInstalledConfirmation}
+            aria-label="إغلاق رسالة تأكيد التثبيت"
+            className="p-1.5 rounded-lg hover:bg-white/10 text-emerald-200 hover:text-white shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </section>
+      ) : null}
+
       {/* 4. Dynamic Custom Homepage Sections Managed from Admin */}
       {customSections.length > 0 && (
         <section
@@ -713,60 +777,6 @@ export function HomeView({
           </div>
         </section>
       )}
-
-      {/* 4.5 Mobile App Direct Install CTA (removed automatically once installed) */}
-      {!isInstalled ? (
-        <section
-          aria-label="تثبيت تطبيق المتجر على الجوال"
-          className="max-w-2xl mx-auto w-full rounded-2xl border border-[#FACC15]/35 bg-gradient-to-l from-[#1C123B]/95 via-[#140E2A]/95 to-[#0D0A18]/95 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-[0_14px_34px_-16px_rgba(250,204,21,0.28)]"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#FACC15]/25 to-[#8B5CF6]/25 border border-[#FACC15]/45 flex items-center justify-center shrink-0">
-              <Smartphone className="w-5 h-5 text-[#FACC15]" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="font-display text-sm sm:text-base font-extrabold text-white">
-                تنزيل وتثبيت تطبيق FOR YOU STORE على الجوال
-              </h2>
-              <p className="text-[11px] sm:text-xs text-slate-300 leading-relaxed">
-                أضف المنصة كتطبيق مستقل على شاشة موبايلك للوصول الفوري بضغطة واحدة.
-              </p>
-            </div>
-          </div>
-
-          <PWAInstallButton
-            alwaysShowWhenNotInstalled
-            label="تنزيل التطبيق"
-            className="shimmer-btn w-full sm:w-auto h-11 px-5 rounded-xl bg-gradient-to-l from-[#FACC15] to-[#EAB308] text-[#07070D] border-transparent hover:brightness-105 [&>svg]:text-[#07070D]"
-          />
-        </section>
-      ) : justInstalled ? (
-        <section
-          role="status"
-          aria-live="polite"
-          className="max-w-2xl mx-auto w-full rounded-2xl border border-emerald-400/45 bg-emerald-500/15 px-4 py-3.5 flex items-center justify-between gap-3 shadow-lg"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <CheckCircle2 className="w-5 h-5 text-emerald-300 shrink-0" />
-            <div className="min-w-0">
-              <p className="font-display font-bold text-xs sm:text-sm text-emerald-100">
-                تم تثبيت تطبيق FOR YOU STORE على جوالك بنجاح!
-              </p>
-              <p className="text-[11px] text-emerald-200/85">
-                يمكنك الآن فتح المتجر مباشرة من أيقونته على شاشتك الرئيسية، وتم إخفاء زر التنزيل.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={dismissInstalledConfirmation}
-            aria-label="إغلاق رسالة تأكيد التثبيت"
-            className="p-1.5 rounded-lg hover:bg-white/10 text-emerald-200 hover:text-white shrink-0 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </section>
-      ) : null}
 
       {/* 5. Admin-Controllable WhatsApp Direct Contact & Channel Hub */}
       {hasWhatsappContent && (
