@@ -51,6 +51,16 @@
 
 ---
 
+## 3.5) النشر على Vercel (موصى به لفتح المنصة بسرعة في مصر بدون VPN)
+
+إذا واجه المستخدمون في مصر رسالة `ERR_CONNECTION_TIMED_OUT` على رابط `.netlify.app` بسبب قيود شركات الاتصالات، المنصة مجهزة بالكامل للعمل على **Vercel** بنفس قاعدة بيانات Supabase وبخطوتين:
+
+1. ادخل إلى [Vercel](https://vercel.com) → **Add New Project** → اختر نفس مستودع GitHub.
+2. أضف نفس متغيرات البيئة الثمانية (`SQL_HOST`, `SQL_PORT`, `SQL_SSL`, `SQL_DB_NAME`, `SQL_USER`, `SQL_PASSWORD`, `ADMIN_EMAIL`, و `APP_URL` برابط `.vercel.app` الجديد) ثم اضغط **Deploy**.
+3. أضف رابط `.vercel.app` الجديد في **Firebase Console → Authentication → Settings → Authorized domains** ليعمل تسجيل الدخول بجوجل مباشرة.
+
+---
+
 ## 4) تحويل المنصة إلى تطبيق أندرويد (APK)
 
 المنصة متوافقة بالكامل مع معايير **PWA / Trusted Web Activity (TWA)** وتحتوي على شاشة بداية فاخرة (`#07070D`) وأيقونات قابلة للتكيّف (`192x192` و `512x512` و `maskable`):
