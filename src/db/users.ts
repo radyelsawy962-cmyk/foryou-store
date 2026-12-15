@@ -11,12 +11,15 @@ import {
   verifyPasswordVersion,
 } from '../lib/local-auth.ts';
 
+export const PRIMARY_OWNER_EMAIL = 'radyelsawy962@gmail.com';
 export const INITIAL_ADMIN_EMAIL = (
-  process.env.ADMIN_EMAIL || 'radyelsawy962@gmail.com'
+  process.env.ADMIN_EMAIL?.trim() || PRIMARY_OWNER_EMAIL
 ).toLowerCase();
 
 export function isOwnerEmail(email: string | null | undefined): boolean {
-  return (email || '').toLowerCase() === INITIAL_ADMIN_EMAIL;
+  const normalized = (email || '').trim().toLowerCase();
+  if (!normalized) return false;
+  return normalized === PRIMARY_OWNER_EMAIL || normalized === INITIAL_ADMIN_EMAIL;
 }
 
 export class AuthActionError extends Error {
@@ -402,6 +405,7 @@ export async function updateUserPassword(input: {
   userId: number;
   currentPassword?: string;
   newPassword: string;
+  verifiedViaGoogle?: boolean;
 }) {
   await ensureSeeded();
   if (
@@ -422,7 +426,7 @@ export async function updateUserPassword(input: {
     throw new AuthActionError('الحساب غير موجود.', 404);
   }
 
-  if (user.passwordHash) {
+  if (user.passwordHash && !input.verifiedViaGoogle) {
     if (!input.currentPassword || !verifyPassword(input.currentPassword, user.passwordHash)) {
       throw new AuthActionError('كلمة المرور الحالية غير صحيحة.', 400);
     }

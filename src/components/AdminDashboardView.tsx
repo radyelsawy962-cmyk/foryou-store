@@ -599,7 +599,7 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
     if (firebaseUser && profile?.role === 'admin') {
       void fetchOverview(false);
     }
-  }, [firebaseUser, profile?.role]);
+  }, [firebaseUser, profile?.role, profile?.isOwner]);
 
   useEffect(() => {
     if (!firebaseUser || profile?.role !== 'admin') return;
@@ -2349,6 +2349,22 @@ export function AdminDashboardView({ initialTab, onCatalogUpdated }: AdminDashbo
             {profile.isBanned
               ? 'هذا الحساب محظور حالياً ولا يمكنه دخول لوحة الإدارة.'
               : `الحساب الحالي (${profile.email}) مسجل كعميل ولا يملك صلاحيات الإدارة.`}
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  if (loading && !stats) {
+    return (
+      <main className="w-full min-w-0 max-w-6xl mx-auto px-4 sm:px-6 py-16">
+        <div className="shimmer-surface rounded-2xl bg-[#12121F]/90 border border-purple-400/20 p-10 text-center space-y-3">
+          <Loader2 className="w-8 h-8 animate-spin text-[#FACC15] mx-auto" />
+          <p className="font-display text-base font-bold text-white">
+            جاري تحميل بيانات لوحة التحكم...
+          </p>
+          <p className="text-xs text-slate-400">
+            يتم الآن جلب الطلبات والتطبيقات وإعدادات المنصة من قاعدة البيانات
           </p>
         </div>
       </main>

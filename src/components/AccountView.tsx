@@ -384,91 +384,101 @@ export function AccountView({
           )}
         </div>
       </section>
-      {/* Account Password Card (allows Google users to set a password for any browser) */}
-      <section className="shimmer-surface rounded-2xl bg-[#12121F]/90 border border-purple-400/20 p-5 sm:p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <KeyRound className="w-4 h-4 text-[#FACC15]" />
-          <h2 className="font-display text-base sm:text-lg font-bold text-white">
-            {profile?.hasPassword
-              ? 'تغيير كلمة مرور الحساب'
-              : 'تعيين كلمة مرور للدخول من أي متصفح'}
-          </h2>
-        </div>
-        <p className="text-xs text-slate-400 leading-relaxed">
-          {profile?.hasPassword
-            ? 'يمكنك تحديث كلمة المرور الخاصة بتسجيل الدخول عبر البريد الإلكتروني.'
-            : 'أضف كلمة مرور لحسابك لتتمكن من الدخول بالبريد الإلكتروني من أي متصفح (حتى من داخل Messenger أو بدون نوافذ Google).'}
-        </p>
-
-        {pwFeedback && (
-          <div
-            className={`rounded-xl px-3 py-2 text-xs border ${
-              pwFeedback.ok
-                ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200'
-                : 'bg-rose-500/15 border-rose-500/35 text-rose-200'
-            }`}
-          >
-            {pwFeedback.text}
-          </div>
-        )}
-
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setPwFeedback(null);
-            setPwBusy(true);
-            const result = await updatePassword({
-              currentPassword: profile?.hasPassword ? currentPw : undefined,
-              newPassword: newPw,
-            });
-            setPwBusy(false);
-            if (!result.ok) {
-              setPwFeedback({ ok: false, text: result.error || 'تعذر حفظ كلمة المرور.' });
-              return;
-            }
-            setCurrentPw('');
-            setNewPw('');
-            setPwFeedback({ ok: true, text: 'تم حفظ كلمة المرور بنجاح.' });
-          }}
-          className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end"
-        >
-          {profile?.hasPassword && (
-            <div className="space-y-1">
-              <label className="block text-[11px] text-slate-300">كلمة المرور الحالية</label>
-              <input
-                type="password"
-                required
-                dir="ltr"
-                value={currentPw}
-                onChange={(e) => setCurrentPw(e.target.value)}
-                placeholder="••••••••"
-                className="w-full h-10 px-3 rounded-xl bg-[#080912] border border-white/15 text-white text-xs text-right"
-              />
+      {/* Account Password Card (allows Google users to set/reset a password for any browser) */}
+      {(() => {
+        const isGoogleSession = Boolean(firebaseUser && 'getIdToken' in firebaseUser);
+        const needsCurrentPassword = Boolean(profile?.hasPassword && !isGoogleSession);
+        return (
+          <section className="shimmer-surface rounded-2xl bg-[#12121F]/90 border border-purple-400/20 p-5 sm:p-6 space-y-4">
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[#FACC15]" />
+              <h2 className="font-display text-base sm:text-lg font-bold text-white">
+                {profile?.hasPassword
+                  ? isGoogleSession
+                    ? 'تعيين أو تغيير كلمة مرور الحساب'
+                    : 'تغيير كلمة مرور الحساب'
+                  : 'تعيين كلمة مرور للدخول من أي متصفح'}
+              </h2>
             </div>
-          )}
-          <div className="space-y-1">
-            <label className="block text-[11px] text-slate-300">كلمة المرور الجديدة (6+ أحرف)</label>
-            <input
-              type="password"
-              required
-              minLength={6}
-              dir="ltr"
-              value={newPw}
-              onChange={(e) => setNewPw(e.target.value)}
-              placeholder="••••••••"
-              className="w-full h-10 px-3 rounded-xl bg-[#080912] border border-white/15 text-white text-xs text-right"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={pwBusy}
-            className="h-10 px-4 rounded-xl bg-gradient-to-l from-[#7C3AED] to-[#9333EA] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            {pwBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
-            <span>{profile?.hasPassword ? 'تحديث كلمة المرور' : 'حفظ كلمة المرور'}</span>
-          </button>
-        </form>
-      </section>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              {profile?.hasPassword
+                ? isGoogleSession
+                  ? 'بما أنك مسجّل عبر Google، يمكنك تعيين كلمة مرور جديدة مباشرةً حتى لو نسيت كلمة المرور القديمة.'
+                  : 'يمكنك تحديث كلمة المرور الخاصة بتسجيل الدخول عبر البريد الإلكتروني.'
+                : 'أضف كلمة مرور لحسابك لتتمكن من الدخول بالبريد الإلكتروني من أي متصفح (حتى من داخل Messenger أو بدون نوافذ Google).'}
+            </p>
+
+            {pwFeedback && (
+              <div
+                className={`rounded-xl px-3 py-2 text-xs border ${
+                  pwFeedback.ok
+                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200'
+                    : 'bg-rose-500/15 border-rose-500/35 text-rose-200'
+                }`}
+              >
+                {pwFeedback.text}
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setPwFeedback(null);
+                setPwBusy(true);
+                const result = await updatePassword({
+                  currentPassword: needsCurrentPassword ? currentPw : undefined,
+                  newPassword: newPw,
+                });
+                setPwBusy(false);
+                if (!result.ok) {
+                  setPwFeedback({ ok: false, text: result.error || 'تعذر حفظ كلمة المرور.' });
+                  return;
+                }
+                setCurrentPw('');
+                setNewPw('');
+                setPwFeedback({ ok: true, text: 'تم حفظ كلمة المرور بنجاح.' });
+              }}
+              className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end"
+            >
+              {needsCurrentPassword && (
+                <div className="space-y-1">
+                  <label className="block text-[11px] text-slate-300">كلمة المرور الحالية</label>
+                  <input
+                    type="password"
+                    required
+                    dir="ltr"
+                    value={currentPw}
+                    onChange={(e) => setCurrentPw(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full h-10 px-3 rounded-xl bg-[#080912] border border-white/15 text-white text-xs text-right"
+                  />
+                </div>
+              )}
+              <div className="space-y-1">
+                <label className="block text-[11px] text-slate-300">كلمة المرور الجديدة (6+ أحرف)</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  dir="ltr"
+                  value={newPw}
+                  onChange={(e) => setNewPw(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full h-10 px-3 rounded-xl bg-[#080912] border border-white/15 text-white text-xs text-right"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={pwBusy}
+                className="h-10 px-4 rounded-xl bg-gradient-to-l from-[#7C3AED] to-[#9333EA] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {pwBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
+                <span>{profile?.hasPassword ? 'تحديث كلمة المرور' : 'حفظ كلمة المرور'}</span>
+              </button>
+            </form>
+          </section>
+        );
+      })()}
     </main>
   );
 }

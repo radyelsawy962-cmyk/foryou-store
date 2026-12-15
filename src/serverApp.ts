@@ -262,6 +262,7 @@ app.post('/api/account/password', authEndpointLimiter, requireAuth, async (req: 
       userId: req.dbUser.id,
       currentPassword: typeof currentPassword === 'string' ? currentPassword : undefined,
       newPassword: typeof newPassword === 'string' ? newPassword : '',
+      verifiedViaGoogle: Boolean(req.firebaseUser),
     });
     const pwv = await getUserPasswordVersion(updatedUser.id);
     const refreshedToken = signLocalSessionToken({
