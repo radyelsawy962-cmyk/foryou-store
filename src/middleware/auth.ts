@@ -1,6 +1,8 @@
 import type { Request, Response, NextFunction } from 'express';
-import type { DecodedIdToken } from 'firebase-admin/auth';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import {
+  verifyFirebaseIdToken,
+  type VerifiedFirebaseToken,
+} from '../lib/firebase-admin.ts';
 import { getOrCreateUser, getUserById } from '../db/users.ts';
 import {
   isLocalSessionToken,
@@ -22,7 +24,7 @@ export interface AuthUserRecord {
 }
 
 export interface AuthRequest extends Request {
-  firebaseUser?: DecodedIdToken;
+  firebaseUser?: VerifiedFirebaseToken;
   dbUser?: AuthUserRecord;
 }
 
@@ -73,9 +75,9 @@ export const requireAuth = async (
     }
   }
 
-  let decodedToken: DecodedIdToken;
+  let decodedToken: VerifiedFirebaseToken;
   try {
-    decodedToken = await adminAuth.verifyIdToken(token);
+    decodedToken = await verifyFirebaseIdToken(token);
     if (!decodedToken.email || decodedToken.email_verified !== true) {
       return res.status(401).json({ error: 'يرجى تأكيد البريد الإلكتروني للحساب أولاً.' });
     }
@@ -121,7 +123,7 @@ export const optionalAuth = async (
         req.dbUser = dbUser;
       }
     } else {
-      const decodedToken = await adminAuth.verifyIdToken(token);
+      const decodedToken = await verifyFirebaseIdToken(token);
       if (decodedToken.email && decodedToken.email_verified === true) {
         req.firebaseUser = decodedToken;
         const dbUser = await getOrCreateUser(
